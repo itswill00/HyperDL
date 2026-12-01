@@ -5,7 +5,7 @@
   <img src="https://img.shields.io/badge/Root-KernelSU%20%7C%20APatch%20%7C%20Magisk-black.svg" alt="Root">
   <img src="https://img.shields.io/badge/Architecture-ARM64-black.svg" alt="Architecture">
   <img src="https://img.shields.io/badge/UI-Material_3_Monochrome-black.svg" alt="UI">
-  <img src="https://img.shields.io/badge/Release-v1.3.56-black.svg" alt="Release">
+  <img src="https://img.shields.io/badge/Release-v1.3.57-black.svg" alt="Release">
 </p>
 
 <p align="center">
@@ -60,7 +60,7 @@
 | Device | Android 10+, ARM64 |
 | Root | KernelSU, APatch, or Magisk (plus a manager that can open module WebUI, e.g. MMRL) |
 | Network | Active internet connection while downloading |
-| Build only | Termux or ARM64 Linux with `clang`, `zip`, `node` + `npm`, `python3` |
+| Build only | Termux or ARM64 Linux with `clang`, `patchelf`, `readelf`, `node` + `npm`, `python3`, plus `ffmpeg`/`ffprobe` for the bundled runtime |
 
 > [!NOTE]
 > Root is required because HyperDL installs as a system module and reads/writes outside the app sandbox.
@@ -71,7 +71,7 @@
 
 ### Method 1: Flash the release zip (recommended)
 
-1. Download `HyperDL-v1.3.56.zip` from the [Releases page](https://github.com/itswill00/HyperDL/releases).
+1. Download `HyperDL-v1.3.57.zip` from the [Releases page](https://github.com/itswill00/HyperDL/releases).
 2. Open your root manager (**KernelSU**, **APatch**, or **Magisk**).
 3. Go to **Modules** > **Install from storage** and pick the zip.
 4. Open the module WebUI from your root manager — no reboot needed.
@@ -376,7 +376,7 @@ changes nothing.
 
 Packaging outputs a single Full Zip to internal `releases/`:
 
-- `HyperDL-v1.3.56.zip` — canonical release package with the full embedded runtime.
+- `HyperDL-v1.3.57.zip` — canonical release package with the full embedded runtime.
 
 > [!IMPORTANT]
 > Every release is a **Full Zip**. There is no OTA/delta mechanism — never create or expect `HyperDL-OTA-*.zip` files.
@@ -398,8 +398,9 @@ artifacts have not been built yet, so a fresh clone still passes.
 `scripts/bundle_runtime.py` assembles the ARM64 Python 3 and FFmpeg closure and
 needs a working Termux `ffmpeg`/`ffprobe` plus `patchelf` on the build machine.
 It is not part of the normal loop: `./build.sh` only re-runs it when you invoke
-it directly. A plain `./build.sh` reuses the committed `runtime/` payload and
-repackages it.
+it directly. A plain `./build.sh` reuses the existing `runtime/` payload; on a
+fresh clone, run `python3 scripts/bundle_runtime.py` once first because
+`runtime/` is a git-ignored build output.
 
 ---
 

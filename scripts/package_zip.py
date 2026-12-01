@@ -83,14 +83,20 @@ def main():
 
     required = ["module.prop", "customize.sh", "service.sh", "uninstall.sh",
                 "webroot/index.html", "bin/libhyperdl.so", "bin/hyperdl.bundle",
-                "bin/hyperdl_daemon", "bin/yt-dlp", "runtime/bin/python3",
-                "runtime/bin/ffmpeg", "runtime/bin/ffmpeg.bin",
-                "runtime/bin/ffprobe", "runtime/bin/ffprobe.bin"]
+                "bin/hyperdl_daemon", "bin/yt-dlp", "bin/clip.jar",
+                "runtime/bin/python3", "runtime/bin/ffmpeg", "runtime/bin/ffmpeg.bin",
+                "runtime/bin/ffprobe", "runtime/bin/ffprobe.bin",
+                "runtime/lib/python314.zip", "runtime/lib/libpython3.14.so",
+                "runtime/lib/libssl.so.3", "runtime/lib/libcrypto.so.3",
+                "runtime/lib/cacert.pem", "runtime/lib/python3.14/sitecustomize.py"]
     with zipfile.ZipFile(out_zip) as z:
         names = set(z.namelist())
     missing = [r for r in required if r not in names]
-    if missing:
-        print(f"error: package is incomplete, missing: {', '.join(missing)}", file=sys.stderr)
+    with zipfile.ZipFile(out_zip) as z:
+        empty = [r for r in required if r in names and z.getinfo(r).file_size <= 0]
+    if missing or empty:
+        detail = ", ".join(missing or empty)
+        print(f"error: package is incomplete or empty: {detail}", file=sys.stderr)
         # A failed build must never leave a zip that looks publishable.
         try:
             os.unlink(out_zip)

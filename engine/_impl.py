@@ -86,7 +86,7 @@ def clean_media_url(raw_url):
     if not raw_url:
         return ""
     m = re.search(r'(?i)https?://[^\s<>"]+', raw_url)
-    clean = m.group(0) if m else raw_url.strip()
+    clean = (m.group(0) if m else raw_url.strip()).rstrip(".,;:!?)]}'\"")
     try:
         parsed = urllib.parse.urlparse(clean)
         if not parsed.query:
@@ -99,6 +99,7 @@ def clean_media_url(raw_url):
         is_ig = _has("instagram.com") or _has("instagr.am")
         is_tt = _has("tiktok.com") or _has("douyin.com")
         is_x = _has("x.com") or _has("twitter.com")
+        is_bili = _has("bilibili.com") or _has("b23.tv")
 
         new_qs = []
         for k, v in qs:
@@ -112,6 +113,9 @@ def clean_media_url(raw_url):
             if kl in ("_t", "_r") and is_tt:
                 continue
             if is_x and (kl == "s" or (kl == "t" and not is_yt)):
+                continue
+            if is_bili and kl in ("spm_id_from", "vd_source", "share_source",
+                                  "share_medium", "share_plat", "from_spmid", "unique_k"):
                 continue
             new_qs.append((k, v))
 
@@ -180,7 +184,7 @@ def load_vault_domains():
                 d = line.strip().lower().lstrip(".")
                 if d and not d.startswith("#"):
                     domains.append(d)
-            return domains
+            return domains or ["*"]
     except Exception:
         return ["*"]
 
@@ -209,6 +213,11 @@ def vault_stream_dir(base_outdir):
         vault_root = os.path.join(base_outdir, ".vault")
     target = os.path.join(vault_root, "Stream")
     os.makedirs(target, exist_ok=True)
+    for d in (vault_root, target):
+        try:
+            os.chmod(d, 0o700)
+        except Exception:
+            pass
     nm = os.path.join(vault_root, ".nomedia")
     if not os.path.exists(nm):
         try:
@@ -225,6 +234,10 @@ def vault_stream_dir(base_outdir):
 
 def _is_inside_vault(path):
     return ".vault" in os.path.abspath(path).split(os.sep)
+
+
+def _media_file_mode(path):
+    return 0o600 if _is_inside_vault(path) else 0o644
 
 
 def resolve_ytdlp_target(outdir, url, vault_hint=None):
@@ -302,6 +315,9 @@ def get_target_directory(base_outdir, info, url=""):
         m_bsky = re.search(r'bsky\.app/profile/([^/?#]+)', url or "")
         if m_bsky:
             author = m_bsky.group(1)
+        m_th = re.search(r'threads\.(?:com|net)/@([^/?#]+)/post', url or "")
+        if m_th:
+            author = m_th.group(1)
 
     clean_author = sanitize_filename(str(author).strip().lstrip("@")) if author else ""
     if clean_author.lower() in ("unknown", "null", "none", ""):
@@ -316,7 +332,7 @@ def get_target_directory(base_outdir, info, url=""):
 
     try:
         os.makedirs(target, exist_ok=True)
-        os.chmod(target, 0o777)
+        os.chmod(target, 0o755)
     except Exception:
         pass
     return target
@@ -329,24 +345,43 @@ def expand_shortlink_fast(url, timeout=3.5):
     Avoids downloading megabytes of landing page HTML just to get target URL.
     """
     low = url.lower()
-    if not any(k in low for k in [
+    parsed_src = urllib.parse.urlparse(url)
+    src_host = (parsed_src.hostname or "").lower().rstrip(".")
+    src_path = parsed_src.path or ""
+    short_hosts = {
         "vt.tiktok.com", "vm.tiktok.com", "v.douyin.com",
-        "fb.watch", "/share/", "t.co", "pin.it",
-        "/s/", "redd.it", "bit.ly", "tinyurl.com", "is.gd"
-    ]):
+        "fb.watch", "t.co", "pin.it", "redd.it",
+        "b23.tv", "bili2233.cn", "bili22.cn", "bili23.cn",
+        "bit.ly", "tinyurl.com", "is.gd",
+    }
+    # Never trigger on a substring: "t.co" is contained in "reddit.com".
+    needs_expansion = _host_in(src_host, tuple(short_hosts))
+    if not needs_expansion and _host_in(src_host, ("facebook.com",)) and "/share/" in src_path:
+        needs_expansion = True
+    if not needs_expansion and _host_in(src_host, ("reddit.com",)) and "/s/" in src_path:
+        needs_expansion = True
+    if not needs_expansion:
         return url
 
     class FastRedirectHandler(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, req, fp, code, msg, hdrs, newurl):
             if code in (301, 302, 303, 307, 308):
-                return urllib.request.Request(newurl, headers=req.headers, method="GET")
+                return urllib.request.Request(newurl, headers=req.headers, method=req.get_method())
             return None
 
-    opener = urllib.request.build_opener(FastRedirectHandler)
-    req = urllib.request.Request(url, method="HEAD", headers={
+    nav_headers = {
         "User-Agent": USER_AGENT,
-        "Accept": "*/*"
-    })
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.5",
+        "Referer": "https://www.facebook.com/",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+        "Sec-Fetch-User": "?1",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    opener = urllib.request.build_opener(FastRedirectHandler)
+    req = urllib.request.Request(url, method="HEAD", headers=nav_headers)
     res = url
     try:
         with opener.open(req, timeout=timeout) as r:
@@ -359,11 +394,38 @@ def expand_shortlink_fast(url, timeout=3.5):
             res = loc
     except Exception:
         try:
-            req_get = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Range": "bytes=0-0"})
+            get_headers = dict(nav_headers)
+            get_headers["Range"] = "bytes=0-0"
+            req_get = urllib.request.Request(url, headers=get_headers)
             with urllib.request.urlopen(req_get, timeout=timeout) as r:
                 res = r.geturl()
         except Exception:
             res = url
+
+    try:
+        res_parsed = urllib.parse.urlparse(res)
+        res_path = (res_parsed.path or "").lower()
+        if any(bad in res_path for bad in ("/login", "/accounts/login", "/register", "/prefs")):
+            return url
+    except Exception:
+        pass
+
+    # t.co answers browser-like clients with a 200 meta-refresh page instead
+    # of a 301, so a HEAD/redirect pass alone never sees the destination.
+    if "t.co" in low and "t.co" in res.lower():
+        try:
+            tco_req = urllib.request.Request(url, headers={"User-Agent": "curl/8.23.0", "Accept": "*/*"})
+            with urllib.request.urlopen(tco_req, timeout=timeout) as r:
+                final_u = r.geturl()
+                if final_u and "t.co" not in final_u:
+                    res = final_u
+                else:
+                    body = r.read(8192).decode("utf-8", errors="ignore")
+                    meta = re.search(r'URL=(https?://[^"\'>\s]+)', body, re.I)
+                    if meta:
+                        res = pyhtml.unescape(meta.group(1)).replace("&amp;", "&")
+        except Exception:
+            pass
 
     if "tiktok.com" in res.lower() and "/video/" not in res.lower() and "/photo/" not in res.lower():
         return url
@@ -399,6 +461,22 @@ def humanize_error(e):
         if has_cookies_for_current():
             return "Access denied by platform (HTTP 403). Session cookies may have expired, try refreshing them."
         return "Access denied by platform (HTTP 403). Public links work without cookies, but this one may need session cookies."
+    if ("exceeded the rate-limit" in low or "rate-limit for accessing posts" in low
+            or "redirected to the login page" in low or "please wait a few minutes" in low):
+        suffix = ", or refresh your cookies." if has_cookies_for_current() else ", or add session cookies in the Cookies tab."
+        return "Instagram rate-limited anonymous access. Wait a few minutes, then retry" + suffix
+    if ("empty media response" in low or "require_login" in low or "login_required" in low
+            or "http error 401" in low):
+        host = (_url_host(CURRENT_URL) if CURRENT_URL else "") or ""
+        if _host_in(host, ("instagram.com", "instagr.am")):
+            return "Instagram now requires a logged-in session. Open the Cookies tab, add a valid cookies.txt, then retry."
+        if _host_in(host, ("threads.net", "threads.com")):
+            return "Threads now requires a logged-in session. Open the Cookies tab, add a valid cookies.txt, then retry."
+        return "This platform requires a logged-in session. Open the Cookies tab, add a valid cookies.txt, then retry."
+    if "unsupported url" in low:
+        host = (_url_host(CURRENT_URL) if CURRENT_URL else "") or ""
+        if _host_in(host, ("threads.net", "threads.com")):
+            return "Threads posts need a logged-in session. Add cookies in the Cookies tab, then retry."
     if "ffmpeg" in low and ("not found" in low or "not installed" in low):
         return "FFmpeg postprocessing failed. Please verify module installation, reboot, then try again."
     if "ffprobe" in low and ("not found" in low or "not installed" in low):
@@ -439,6 +517,18 @@ def post_android_notification(status, percent=0, speed="", downloaded="", total=
     clean_title = re.sub(r'\s+', ' ', clean_title)
     if len(clean_title) > 65:
         clean_title = clean_title[:62] + "..."
+
+    try:
+        vault_mode = bool(_is_inside_vault(file_path)) or url_is_vault(CURRENT_URL)
+    except Exception:
+        vault_mode = False
+    if vault_mode:
+        # Notifications are visible on the lock screen; never expose a vault
+        # title, filename, URL, or error there.
+        title = "HyperDL"
+        file_path = ""
+        error = ""
+        clean_title = "HyperDL"
 
     notif_title = "HyperDL"
     notif_text = ""
@@ -488,7 +578,7 @@ def post_android_notification(status, percent=0, speed="", downloaded="", total=
         if len(fname) > 65:
             fname = fname[:62] + "..."
         notif_title = fname
-        notif_text = "Download complete • Saved to /Download/HyperDL"
+        notif_text = "Download complete" if vault_mode else "Download complete • Saved to /Download/HyperDL"
     elif status == "error":
         notif_title = "HyperDL • Download failed"
         err_msg = humanize_error(error) if error else "An unexpected error occurred"
@@ -592,7 +682,8 @@ def update_status(status, percent=0, speed="", downloaded="", total="", title=""
     try:
         os.makedirs(os.path.dirname(STATUS_FILE), exist_ok=True)
         tmp_status = f"{STATUS_FILE}.tmp.{os.getpid()}"
-        with open(tmp_status, "w") as f:
+        fd = os.open(tmp_status, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(data, f)
         os.replace(tmp_status, STATUS_FILE)
         try:
@@ -605,7 +696,8 @@ def update_status(status, percent=0, speed="", downloaded="", total="", title=""
     try:
         os.makedirs(CONF_DIR, exist_ok=True)
         tmp_active = f"{ACTIVE_TASK_FILE}.tmp.{os.getpid()}"
-        with open(tmp_active, "w") as f:
+        fd = os.open(tmp_active, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(data, f)
         os.replace(tmp_active, ACTIVE_TASK_FILE)
         try:
@@ -635,7 +727,8 @@ def update_status(status, percent=0, speed="", downloaded="", total="", title=""
 def sanitize_filename(name):
     if not name:
         return "Media"
-    clean = name.replace('#', ' ')
+    clean = re.sub(r'[\x00-\x1f\x7f]', ' ', name)
+    clean = clean.replace('#', ' ')
     clean = re.sub(r'[/\\:*?"<>|\n\r\t%&+=`$\'{}\[\]@;]', ' ', clean)
     clean = re.sub(r'\s+', ' ', clean).strip(' ._-')
     return clean[:60] if clean else "Media"
@@ -645,6 +738,36 @@ def safe_ext(value, default="mp4"):
     """Return a short alphanumeric extension safe for a filename."""
     ext = re.sub(r"[^a-z0-9]", "", str(value or "").lower())[:8]
     return ext or default
+
+
+def _image_ext_from_url(url, default="jpg"):
+    """Read the real image extension from a CDN path instead of assuming jpg."""
+    try:
+        path = urllib.parse.urlparse(str(url or "")).path.lower()
+    except Exception:
+        path = str(url or "").lower()
+    for ext in (".jpeg", ".jpg", ".png", ".webp", ".gif", ".avif"):
+        if path.endswith(ext):
+            return "jpg" if ext == ".jpeg" else ext[1:]
+    return default
+
+
+def _twimg_orig(url):
+    """Ask pbs.twimg.com for the original-resolution image."""
+    u = str(url or "")
+    if "pbs.twimg.com" in u and "name=" not in u:
+        return u + ("&name=orig" if "?" in u else "?name=orig")
+    return u
+
+
+def _meta_content(html, prop):
+    """Return a meta tag value regardless of attribute order / name= usage."""
+    for tag in re.findall(r'<meta\b[^>]*>', html or ""):
+        if re.search(r'(?:property|name)=["\']' + re.escape(prop) + r'["\']', tag):
+            cm = re.search(r'content=["\']([^"\']+)["\']', tag)
+            if cm:
+                return cm.group(1)
+    return ""
 
 
 # Extensions yt-dlp can leave in the output directory. The post-download
@@ -674,7 +797,7 @@ def save_source_sidecar(file_path, url=""):
         with open(side, "w") as f:
             f.write(url + "\n")
         try:
-            os.chmod(side, 0o644)
+            os.chmod(side, 0o600 if _is_inside_vault(file_path) else 0o644)
         except Exception:
             pass
     except Exception:
@@ -692,6 +815,10 @@ def remove_media_file(file_path):
 
 def scan_media_file(file_path):
     if not file_path or not os.path.exists(file_path):
+        return
+    # Never insert vault media into MediaStore: .nomedia only hides the
+    # directory, but an explicit content insert still makes Gallery see it.
+    if _is_inside_vault(file_path):
         return
     try:
         os.chmod(file_path, 0o644)
@@ -739,7 +866,11 @@ def load_cookies(domain=""):
         with open(COOKIES_PATH, "r", encoding="utf-8", errors="ignore") as f:
             for line in f:
                 line = line.strip()
-                if not line or line.startswith("#"):
+                if line.startswith("#HttpOnly_"):
+                    # Browser exports mark HttpOnly cookies this way; dropping
+                    # them removes the session (xs, reddit_session, auth_token).
+                    line = line[len("#HttpOnly_"):]
+                elif not line or line.startswith("#"):
                     continue
                 parts = line.split("\t")
                 if len(parts) >= 7:
@@ -798,16 +929,20 @@ def decode_base64_padded(val):
     return base64.b64decode(val + ("=" * padding))
 
 def solve_tiktok_challenge(html_text):
-    wci = re.search(r'(?is)<[^>]+\bid="wci"[^>]*\bclass="([^"]*)"', html_text)
-    cs = re.search(r'(?is)<[^>]+\bid="cs"[^>]*\bclass="([^"]*)"', html_text)
-    rci = re.search(r'(?is)<[^>]+\bid="rci"[^>]*\bclass="([^"]*)"', html_text)
-    rs = re.search(r'(?is)<[^>]+\bid="rs"[^>]*\bclass="([^"]*)"', html_text)
+    def _class_for_id(elem_id):
+        m = re.search(rf'(?is)<[^>]*\bid=["\']{re.escape(elem_id)}["\'][^>]*>', html_text)
+        if not m:
+            return ""
+        c = re.search(r'(?is)\bclass=["\']([^"\']*)["\']', m.group(0))
+        return c.group(1).strip() if c else ""
 
-    if not wci or not cs:
+    chal_name = _class_for_id("wci")
+    chal_enc = _class_for_id("cs")
+    rci_name = _class_for_id("rci")
+    rs_val = _class_for_id("rs")
+
+    if not chal_name or not chal_enc:
         return ""
-
-    chal_name = wci.group(1).strip()
-    chal_enc = cs.group(1).strip()
 
     try:
         chal_data = json.loads(decode_base64_padded(chal_enc))
@@ -828,8 +963,8 @@ def solve_tiktok_challenge(html_text):
         chal_data["d"] = base64.b64encode(solution.encode('utf-8')).decode('utf-8')
         chal_val = base64.b64encode(json.dumps(chal_data, separators=(',', ':')).encode('utf-8')).decode('utf-8')
         cookies = [f"{chal_name}={chal_val}"]
-        if rci and rs and rci.group(1).strip():
-            cookies.append(f"{rci.group(1).strip()}={rs.group(1).strip()}")
+        if rci_name and rs_val:
+            cookies.append(f"{rci_name}={rs_val}")
         return "; ".join(cookies)
     except Exception as e:
         print(f"PoW challenge solver error: {e}", file=sys.stderr)
@@ -845,7 +980,7 @@ def download_file(url, out_path, title="Media", headers=None, emit_error=True, e
             update_status("completed", percent=100, title=title, file_path=out_path)
         return out_path
 
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     part_path = out_path + ".part"
 
     hdrs = {
@@ -883,7 +1018,7 @@ def download_file(url, out_path, title="Media", headers=None, emit_error=True, e
                     del hdrs["Range"]
                 req = urllib.request.Request(url, headers=hdrs)
                 resp = urllib.request.urlopen(req, timeout=40)
-            elif "Range" in hdrs:
+            elif e.code in (400, 416) and "Range" in hdrs:
                 del hdrs["Range"]
                 if os.path.exists(part_path):
                     try:
@@ -897,6 +1032,10 @@ def download_file(url, out_path, title="Media", headers=None, emit_error=True, e
                 raise
 
         with resp:
+            ctype = (resp.headers.get("Content-Type") or "").lower()
+            if "text/html" in ctype or "application/xhtml" in ctype:
+                raise RuntimeError("The server returned an HTML page instead of media. "
+                                   "The link may need login or has expired.")
             is_resume = (resp.status == 206)
             if is_resume:
                 open_mode = "ab"
@@ -966,7 +1105,7 @@ def download_file(url, out_path, title="Media", headers=None, emit_error=True, e
             os.replace(part_path, out_path)
 
             try:
-                os.chmod(out_path, 0o644)
+                os.chmod(out_path, _media_file_mode(out_path))
             except Exception:
                 pass
 
@@ -981,6 +1120,15 @@ def download_file(url, out_path, title="Media", headers=None, emit_error=True, e
             update_status("error", error=str(e), title=title)
         raise
 
+def _is_hls_url(url):
+    """True for HLS playlists even when a signed query string is attached."""
+    try:
+        path = urllib.parse.urlsplit(str(url or "")).path.lower()
+    except Exception:
+        path = str(url or "").lower()
+    return path.endswith(".m3u8") or "/hls/" in path or "manifest" in path
+
+
 def download_hls(m3u8_url, out_path, title="Media", headers=None, emit_complete=True, fmt="video"):
     m3u8_url = str(m3u8_url or "").strip()
     if not re.match(r'(?i)^https?://', m3u8_url):
@@ -988,7 +1136,7 @@ def download_hls(m3u8_url, out_path, title="Media", headers=None, emit_complete=
     ffmpeg_bin = get_ffmpeg_binary()
     env = get_ffmpeg_env()
     if ffmpeg_bin:
-        os.makedirs(os.path.dirname(out_path), exist_ok=True)
+        os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
         part_path = os.path.join(
             os.path.dirname(out_path) or ".",
             f".tmp_{os.path.basename(out_path)}.hls.mp4")
@@ -1015,24 +1163,25 @@ def download_hls(m3u8_url, out_path, title="Media", headers=None, emit_complete=
             "-reconnect_delay_max", "5",
         ] + hdr_args + [
             "-i", m3u8_url,
-            "-c", "copy",
+            "-map", "0:v:0?", "-map", "0:a:0?",
+            "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
             "-movflags", "+faststart",
             "-f", "mp4",
             part_path
         ]
         update_status("downloading", percent=35, title=f"Downloading: {title}")
         try:
-            res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=900)
+            res = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=21600)
         except (subprocess.TimeoutExpired, OSError):
             res = None
         if res and res.returncode == 0 and os.path.exists(part_path) and os.path.getsize(part_path) > 1024:
             os.replace(part_path, out_path)
             try:
-                os.chmod(out_path, 0o644)
+                os.chmod(out_path, _media_file_mode(out_path))
             except Exception:
                 pass
             scan_media_file(out_path)
-            save_source_sidecar(out_path, CURRENT_URL if m3u8_url == CURRENT_URL else m3u8_url)
+            save_source_sidecar(out_path, CURRENT_URL or m3u8_url)
             if emit_complete:
                 update_status("completed", percent=100, title=title, file_path=out_path)
             return out_path
@@ -1047,14 +1196,15 @@ def download_hls(m3u8_url, out_path, title="Media", headers=None, emit_complete=
                 pass
 
     outdir = os.path.dirname(out_path) or "."
-    return download_with_ytdlp_direct(m3u8_url, outdir, fmt=fmt)
+    return download_with_ytdlp_direct(m3u8_url, outdir, fmt=fmt,
+                                      headers=headers, out_path=out_path)
 
 def download_media_candidates(item, out_path, title, emit_complete=True):
     if item.get("direct_ytdlp"):
         outdir = os.path.dirname(out_path) or "."
         return download_with_ytdlp_direct(item["url"], outdir, fmt=item.get("fmt", "video"), is_yt=item.get("is_yt"), is_playlist=item.get("is_playlist", False), format_id=item.get("format_id"), height=item.get("height"), audio_format=item.get("audio_format"))
 
-    if item.get("is_m3u8") or str(item.get("url", "")).endswith(".m3u8"):
+    if item.get("is_m3u8") or _is_hls_url(item.get("url", "")):
         return download_hls(item["url"], out_path, title=title, headers=item.get("headers"),
                             emit_complete=emit_complete, fmt=item.get("fmt", "video"))
 
@@ -1093,7 +1243,7 @@ def download_media_candidates(item, out_path, title, emit_complete=True):
                     remove_media_file(mux_path)
             if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
                 try:
-                    os.chmod(out_path, 0o644)
+                    os.chmod(out_path, _media_file_mode(out_path))
                 except Exception:
                     pass
                 scan_media_file(out_path)
@@ -1191,7 +1341,7 @@ def build_slideshow_video(images, audio_url, out_path, title="Media", headers=No
                         env=get_ffmpeg_env(), capture_output=True, text=True, timeout=10)
                     dur = float((res.stdout or "").strip())
                     if dur > 0 and len(local_images) > 0:
-                        per_image = max(1.0, min(dur / len(local_images), 5.0))
+                        per_image = dur / len(local_images)
             except Exception:
                 pass
 
@@ -1202,9 +1352,18 @@ def build_slideshow_video(images, audio_url, out_path, title="Media", headers=No
         if audio_path:
             cmd_inputs += ["-i", audio_path]
 
-        joints = "".join(f"[{i}:v]" for i in range(n))
-        filt = (f"{joints}concat=n={n}:v=1:a=0,"
-                "scale=1080:-2,setsar=1,format=yuv420p[v]")
+        # Normalize every image to one canvas BEFORE concat. The old order
+        # concatenated originals first, so a mixed portrait/landscape carousel
+        # failed with "Input link parameters do not match".
+        chains = []
+        for i in range(n):
+            chains.append(
+                f"[{i}:v]scale=1080:1920:force_original_aspect_ratio=decrease,"
+                f"pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black,"
+                f"setsar=1,format=yuv420p[v{i}]"
+            )
+        filt = ";".join(chains) + ";" + "".join(f"[v{i}]" for i in range(n)) + \
+               f"concat=n={n}:v=1:a=0[v]"
 
         os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
         update_status("downloading", percent=85, title=f"{title} (Building slideshow...)")
@@ -1251,7 +1410,7 @@ def build_slideshow_video(images, audio_url, out_path, title="Media", headers=No
         os.replace(mux_path, out_path)
 
         try:
-            os.chmod(out_path, 0o644)
+            os.chmod(out_path, _media_file_mode(out_path))
         except Exception:
             pass
         scan_media_file(out_path)
@@ -1266,141 +1425,122 @@ def build_slideshow_video(images, audio_url, out_path, title="Media", headers=No
             pass
 
 def fetch_tikwm(clean_url, fmt="video"):
-    endpoints = [
-        "https://www.tikwm.com/api/"
-    ]
+    endpoints = ["https://www.tikwm.com/api/"]
     last_err = None
     for ep in endpoints:
-        try:
-            req = urllib.request.Request(
-                ep,
-                data=urllib.parse.urlencode({"url": clean_url, "hd": 1}).encode("utf-8"),
-                headers={
-                    "User-Agent": USER_AGENT,
-                    "Referer": "https://www.tikwm.com/"
-                }
-            )
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                res = json.loads(resp.read().decode("utf-8"))
-            if res.get("code") == 0 and isinstance(res.get("data"), dict):
-                d = res["data"]
-                title = d.get("title") or "TikTok Media"
-                media_id = str(d.get("id") or "")
-                author = (d.get("author") or {}).get("unique_id") or (d.get("author") or {}).get("nickname") or ""
-                
-                if fmt == "audio":
-                    music_url = d.get("music") or (d.get("music_info") or {}).get("play")
-                    if music_url:
-                        return {
-                            "title": title,
-                            "ext": "mp3",
-                            "kind": "audio",
-                            "id": media_id,
-                            "channel": author,
-                            "platform": "TikTok",
-                            "candidates": [{"url": music_url, "headers": {"User-Agent": USER_AGENT, "Referer": "https://www.tiktok.com/"}, "label": "TikWM Audio"}]
-                        }
-                if d.get("images"):
-                    img_list = []
-                    for im in d.get("images", []):
-                        if im.startswith("/"):
-                            im = "https://www.tikwm.com" + im
-                        img_list.append(im)
-                    tt_headers = {"User-Agent": USER_AGENT, "Referer": "https://www.tiktok.com/"}
-                    if fmt in ("album", "photo", "image"):
-                        return {
-                            "title": title,
-                            "ext": "jpg",
-                            "kind": "album",
-                            "id": media_id,
-                            "channel": author,
-                            "platform": "TikTok",
-                            "images": img_list,
-                            "headers": tt_headers
-                        }
-                    if fmt == "video":
-                        music_url = d.get("music") or (d.get("music_info") or {}).get("play")
-                        return {
-                            "title": title,
-                            "ext": "mp4",
-                            "kind": "slideshow",
-                            "id": media_id,
-                            "channel": author,
-                            "platform": "TikTok",
-                            "images": img_list,
-                            "audio_url": music_url,
-                            "headers": tt_headers,
-                            "fallback": lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt, "is_yt": False, "title": title, "platform": "TikTok", "channel": author, "id": media_id}
-                        }
-                    if fmt == "audio":
-                        music_url = d.get("music") or (d.get("music_info") or {}).get("play")
-                        if music_url:
-                            return {
-                                "title": title,
-                                "ext": "mp3",
-                                "kind": "audio",
-                                "id": media_id,
-                                "channel": author,
-                                "platform": "TikTok",
-                                "candidates": [{"url": music_url, "headers": tt_headers, "label": "TikWM Audio"}]
-                            }
-                    return {
-                        "title": title,
-                        "ext": "jpg",
-                        "kind": "album",
-                        "id": media_id,
-                        "channel": author,
-                        "platform": "TikTok",
-                        "images": img_list,
-                        "headers": tt_headers
+        res = None
+        for attempt in range(2):
+            try:
+                req = urllib.request.Request(
+                    ep,
+                    data=urllib.parse.urlencode({"url": clean_url, "hd": 1}).encode("utf-8"),
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Accept": "application/json",
+                        "Referer": "https://www.tikwm.com/",
                     }
-                else:
-                    candidates = []
-                    hdplay = d.get("hdplay")
-                    if hdplay:
-                        if hdplay.startswith("/"):
-                            hdplay = "https://www.tikwm.com" + hdplay
-                        candidates.append({
-                            "url": hdplay,
-                            "headers": {"User-Agent": USER_AGENT, "Referer": "https://www.tikwm.com/", "Range": "bytes=0-"},
-                            "label": "TikWM HD Mirror"
-                        })
-                    play = d.get("play")
-                    if play:
-                        if play.startswith("/"):
-                            play = "https://www.tikwm.com" + play
-                        candidates.append({
-                            "url": play,
-                            "headers": {"User-Agent": USER_AGENT, "Referer": "https://www.tikwm.com/", "Range": "bytes=0-"},
-                            "label": "TikWM Standard Mirror"
-                        })
-                    wmplay = d.get("wmplay")
-                    if wmplay:
-                        if wmplay.startswith("/"):
-                            wmplay = "https://www.tikwm.com" + wmplay
-                        candidates.append({
-                            "url": wmplay,
-                            "headers": {"User-Agent": USER_AGENT, "Referer": "https://www.tikwm.com/", "Range": "bytes=0-"},
-                            "label": "TikWM Backup Mirror"
-                        })
-                    if candidates:
-                        return {
-                            "title": title,
-                            "ext": "mp4",
-                            "kind": "video",
-                            "id": media_id,
-                            "channel": author,
-                            "platform": "TikTok",
-                            "candidates": candidates
-                        }
-        except Exception as e:
-            last_err = e
+                )
+                # TikWM routinely answers in 3.8-5.2s; a 5s cap caused random
+                # fallbacks to the slower page scrape.
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    res = json.loads(resp.read().decode("utf-8"))
+                break
+            except Exception as e:
+                last_err = e
+                if attempt == 0:
+                    time.sleep(0.5)
+        if not isinstance(res, dict):
             continue
+        if res.get("code") != 0:
+            last_err = RuntimeError(res.get("msg") or f"TikWM code {res.get('code')}")
+            continue
+        d = res.get("data")
+        if not isinstance(d, dict):
+            continue
+
+        title = d.get("title") or "TikTok Media"
+        media_id = str(d.get("id") or "")
+        author_info = d.get("author") or {}
+        author = (author_info.get("unique_id") or author_info.get("nickname") or "") if isinstance(author_info, dict) else ""
+        tt_headers = {"User-Agent": USER_AGENT, "Referer": "https://www.tiktok.com/"}
+
+        def _abs(u):
+            u = str(u or "").strip()
+            if not u:
+                return ""
+            if u.startswith("/"):
+                u = "https://www.tikwm.com" + u
+            return u
+
+        images = []
+        for im in (d.get("images") or []):
+            im = _abs(im)
+            if im:
+                images.append(im)
+        music = d.get("music")
+        if not music:
+            mi = d.get("music_info") or {}
+            music = mi.get("play") if isinstance(mi, dict) else None
+        music_url = _abs(music)
+
+        if images:
+            if fmt == "audio":
+                if music_url:
+                    return {
+                        "title": title, "ext": "mp3", "kind": "audio", "id": media_id,
+                        "channel": author, "platform": "TikTok",
+                        "candidates": [{"url": music_url, "headers": tt_headers, "label": "TikWM Audio"}]
+                    }
+            if fmt in ("album", "photo", "image"):
+                return {
+                    "title": title, "ext": "jpg", "kind": "album", "id": media_id,
+                    "channel": author, "platform": "TikTok",
+                    "images": images, "headers": tt_headers
+                }
+            if fmt == "video":
+                return {
+                    "title": title, "ext": "mp4", "kind": "slideshow", "id": media_id,
+                    "channel": author, "platform": "TikTok",
+                    "images": images, "audio_url": music_url, "headers": tt_headers,
+                    "fallback": lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt,
+                                         "is_yt": False, "title": title, "platform": "TikTok",
+                                         "channel": author, "id": media_id}
+                }
+            return {
+                "title": title, "ext": "jpg", "kind": "album", "id": media_id,
+                "channel": author, "platform": "TikTok",
+                "images": images, "headers": tt_headers
+            }
+
+        candidates = []
+        hd = _abs(d.get("hdplay"))
+        if hd:
+            candidates.append({"url": hd, "headers": tt_headers, "label": "TikWM HD Mirror"})
+        play = _abs(d.get("play"))
+        if play:
+            candidates.append({"url": play, "headers": tt_headers, "label": "TikWM Standard Mirror"})
+        # wmplay is watermarked, so it is never used automatically.
+        if candidates:
+            return {
+                "title": title, "ext": "mp4", "kind": "video", "id": media_id,
+                "channel": author, "platform": "TikTok",
+                "candidates": candidates,
+                "fallback": lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt,
+                                     "is_yt": False, "title": title, "platform": "TikTok",
+                                     "channel": author, "id": media_id}
+            }
+
     raise RuntimeError(f"TikWM mirror failed: {last_err}")
+
 
 def resolve_tiktok(url, fmt="video"):
     update_status("resolving", title="Resolving TikTok media...")
     clean_url = expand_shortlink_fast(url, timeout=3.5)
+    if "/photo/" in clean_url.lower():
+        try:
+            return fetch_tikwm(clean_url, fmt)
+        except Exception as e:
+            print(f"TikWM photo path note: {e}", file=sys.stderr)
     cookie_hdr = get_cookie_header("tiktok.com")
 
     if not cookie_hdr:
@@ -1449,7 +1589,7 @@ def resolve_tiktok(url, fmt="video"):
                 image_post = item.get("imagePost") or {}
                 if image_post and image_post.get("images"):
                     images = []
-                    for img in image_post.get("images", []):
+                    for img in (image_post.get("images") or []):
                         img = (img or {})
                         url_list = ((img.get("imageURL") or {}).get("urlList")
                                     or (img.get("displayImage") or {}).get("urlList") or [])
@@ -1527,28 +1667,16 @@ def resolve_tiktok(url, fmt="video"):
                 if cookie_hdr:
                     tt_headers["Cookie"] = cookie_hdr
 
-                if fmt == "audio":
-                    music = item.get("music", {})
-                    music_url = music.get("playUrl") or music.get("play_url")
-                    if music_url:
-                        return {
-                            "title": title,
-                            "ext": "mp3",
-                            "kind": "audio",
-                            "id": media_id,
-                            "channel": author,
-                            "platform": "TikTok",
-                            "candidates": [{"url": music_url, "headers": tt_headers, "label": "Direct Audio"}],
-                            "fallback": lambda: fetch_tikwm(clean_url, "audio")
-                        }
-
-                video = item.get("video", {})
+                # A normal video's `music` field is the licensed sound, not the
+                # mixed video audio. Let the audio dispatcher download the video
+                # stream and extract its real audio track.
+                video = item.get("video") or {}
                 candidates = []
                 seen_urls = set()
 
-                bitrates = video.get("bitrateInfo", [])
+                bitrates = [b for b in (video.get("bitrateInfo") or []) if isinstance(b, dict)]
                 if bitrates:
-                    bitrates.sort(key=lambda x: x.get("Bitrate", 0), reverse=True)
+                    bitrates.sort(key=lambda x: int(x.get("Bitrate") or x.get("bitrate") or 0), reverse=True)
                     for b in bitrates:
                         p_addr = b.get("PlayAddr") or b.get("playAddr") or {}
                         if isinstance(p_addr, dict):
@@ -1619,43 +1747,6 @@ def resolve_instagram(url, fmt="video"):
         }
     shortcode = shortcode_match.group(1)
 
-    if fmt == "video":
-        try:
-            update_status("resolving", title="Checking Instagram preview...")
-            crawler_hdrs = {
-                "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "en-US,en;q=0.9"
-            }
-            probe_path = "reel" if ("/reel/" in clean_url or "/reels/" in clean_url) else "p"
-            req = urllib.request.Request(f"https://www.instagram.com/{probe_path}/{shortcode}/", headers=crawler_hdrs)
-            with urllib.request.urlopen(req, timeout=3.5) as resp:
-                html = resp.read().decode("utf-8", errors="ignore")
-            
-            og_vid = re.search(r'property=["\']og:video(?::secure_url)?["\']\s+content=["\']([^"\']+)["\']', html)
-            if og_vid:
-                vurl = pyhtml.unescape(og_vid.group(1)).replace("&amp;", "&")
-                og_title = re.search(r'property=["\']og:title["\']\s+content=["\']([^"\']+)["\']', html)
-                author = None
-                raw_title = f"Instagram_{shortcode}"
-                if og_title:
-                    t_str = pyhtml.unescape(og_title.group(1))
-                    m_auth = re.search(r'\(@([A-Za-z0-9_.]+)\)', t_str)
-                    if m_auth:
-                        author = m_auth.group(1)
-                    raw_title = t_str.split("on Instagram:")[0].strip() if "on Instagram:" in t_str else t_str
-                return {
-                    "url": vurl,
-                    "title": raw_title,
-                    "ext": "mp4",
-                    "kind": "video",
-                    "id": shortcode,
-                    "channel": author,
-                    "platform": "Instagram"
-                }
-        except Exception:
-            pass
-
     try:
         update_status("resolving", title="Extracting Instagram media...")
         ytdlp_bin = get_or_download_ytdlp()
@@ -1667,6 +1758,9 @@ def resolve_instagram(url, fmt="video"):
             "quiet": True,
             "no_warnings": True,
             "extract_flat": False,
+            # Single-photo posts have zero formats; let the extractor return
+            # metadata/thumbnails instead of raising "There is no video".
+            "ignore_no_formats_error": True,
         }
         if os.path.exists(COOKIES_PATH):
             ydl_opts["cookiefile"] = COOKIES_PATH
@@ -1684,8 +1778,12 @@ def resolve_instagram(url, fmt="video"):
         extractor_thread = threading.Thread(target=_extract_ig, daemon=True)
         extractor_thread.start()
         extractor_thread.join(timeout=25)
-        if extractor_thread.is_alive() or "info" not in info_box:
-            raise TimeoutError("Instagram extractor timed out, using fallback player")
+        if extractor_thread.is_alive():
+            raise TimeoutError("Instagram extractor timed out")
+        if "error" in info_box:
+            raise info_box["error"]
+        if not info_box.get("info"):
+            raise RuntimeError("Instagram extractor returned no data")
         info = info_box["info"]
 
         raw_title = info.get("title") or f"Instagram_{shortcode}"
@@ -1734,6 +1832,10 @@ def resolve_instagram(url, fmt="video"):
 
             if items:
                 author_channel = info.get("channel") or info.get("uploader") or info.get("uploader_id")
+                if fmt == "video" and not any(it.get("kind") == "video" for it in items):
+                    raise RuntimeError("This Instagram post contains images only, not a video. Choose Album to save the photos.")
+                if fmt == "audio" and not any(it.get("audio_url") or it.get("kind") == "video" for it in items):
+                    raise RuntimeError("This Instagram post contains no audio track.")
                 if fmt in ("photo", "image"):
                     photo_items = [it for it in items if it.get("kind") == "image"]
                     if photo_items:
@@ -1799,6 +1901,10 @@ def resolve_instagram(url, fmt="video"):
                     "id": shortcode, "platform": "Instagram", "channel": author_channel, "uploader": info.get("uploader")
                 }
 
+            if fmt == "video":
+                raise RuntimeError("This Instagram post contains no video. Choose Album to save the photos.")
+            if fmt == "audio":
+                raise RuntimeError("This Instagram post contains no audio track.")
             if fmt != "audio":
                 img_url = None
                 if info_url and not is_info_video:
@@ -1812,16 +1918,16 @@ def resolve_instagram(url, fmt="video"):
                             best = thumbs[-1]
                         img_url = best.get("url")
                 if img_url:
-                    img_ext = "jpg"
-                    if ".png" in img_url.lower():
-                        img_ext = "png"
-                    elif ".webp" in img_url.lower():
-                        img_ext = "webp"
                     return {
-                        "url": img_url, "title": title, "ext": img_ext, "kind": "image",
+                        "url": img_url, "title": title, "ext": _image_ext_from_url(img_url), "kind": "image",
                         "id": shortcode, "platform": "Instagram", "channel": author_channel, "uploader": info.get("uploader")
                     }
     except Exception as e:
+        low = str(e).lower()
+        if any(k in low for k in ("rate-limit", "rate limit", "redirected to the login page",
+                                  "require_login", "no video", "no audio", "contains images only",
+                                  "contains no audio", "contains no video")):
+            raise
         print(f"Instagram yt_dlp extractor note: {e}", file=sys.stderr)
 
     update_status("resolving", title="Preparing fallback player...")
@@ -1841,7 +1947,7 @@ def resolve_facebook(url, fmt="video"):
     # that happens to contain "m.facebook.com" must survive untouched.
     try:
         _p = urllib.parse.urlparse(clean_url)
-        _host = (_p.netloc or "").lower()
+        _host = (_p.hostname or "").lower().rstrip(".")
         if _host in ("m.facebook.com", "mbasic.facebook.com", "mobile.facebook.com"):
             clean_url = urllib.parse.urlunparse(
                 (_p.scheme or "https", "www.facebook.com", _p.path, _p.params, _p.query, _p.fragment))
@@ -1901,22 +2007,46 @@ def resolve_facebook(url, fmt="video"):
         if sd_src_m and not sd_m and not native_sd_m and not playable_sd_m:
             candidates.append({"url": unescape_fb(sd_src_m.group(1)), "headers": fb_media_hdrs, "label": "Facebook SD"})
 
+        og_type_m = (re.search(r'property=["\']og:type["\'][^>]+content=["\']([^"\']+)["\']', html)
+                     or re.search(r'content=["\']([^"\']+)["\'][^>]+property=["\']og:type["\']', html))
+        og_type = pyhtml.unescape(og_type_m.group(1)).lower() if og_type_m else ""
+        is_video_page = "video" in og_type or bool(candidates)
+
         title_m = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', html) or \
                   re.search(r'<title[^>]*>(.*?)</title>', html, re.S)
         title = "Facebook Video"
+        author = ""
         if title_m:
-            t = re.sub(r'\s*\|\s*Facebook.*$', '', title_m.group(1), flags=re.I).strip()
-            t = pyhtml.unescape(t)
+            t = pyhtml.unescape(title_m.group(1)).strip()
+            t = re.sub(r'\s*\|\s*Facebook.*$', '', t, flags=re.I).strip()
+            # Social cards prepend counters such as "79K views · 705 reactions".
+            t = re.sub(r'^(?:[\d.,]+\s*[KMB]?\s*(?:views?|reactions?|shares?|comments?|likes?)\s*(?:·\s*)?)+',
+                       '', t, flags=re.I).strip()
+            head, sep, tail = t.rpartition(" | ")
+            if sep and head.strip():
+                t = head.strip()
+                author = tail.strip()
             if t and t.lower() not in ("facebook", "watch", "reel"):
                 title = t
+
+        video_id_m = re.search(r'"video_id"\s*:\s*"(\d+)"', html)
+        media_id = video_id_m.group(1) if video_id_m else ""
+        if not media_id:
+            photo_id_m = re.search(r'/(?:photos?/[^/]+/)?(\d{8,})/?', urllib.parse.urlparse(clean_url).path)
+            if photo_id_m:
+                media_id = photo_id_m.group(1)
 
         if candidates:
             return {
                 "title": title,
                 "ext": "mp4",
                 "kind": "video",
+                "id": media_id,
+                "channel": author,
+                "platform": "Facebook",
                 "candidates": candidates,
-                "fallback": lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt, "is_yt": False, "title": title}
+                "fallback": lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt, "is_yt": False,
+                                     "title": title, "id": media_id, "channel": author, "platform": "Facebook"}
             }
 
         if fmt in ("video", "audio"):
@@ -1929,19 +2059,38 @@ def resolve_facebook(url, fmt="video"):
                         "title": title,
                         "ext": "mp4",
                         "kind": "video",
+                        "id": media_id,
+                        "channel": author,
                         "url": vurl,
                         "platform": "Facebook",
                         "headers": fb_media_hdrs,
-                        "fallback": lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt, "is_yt": False, "title": title}
+                        "fallback": lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt, "is_yt": False,
+                                             "title": title, "id": media_id, "channel": author, "platform": "Facebook"}
                     }
 
-        if fmt not in ("audio", "video"):
-            og_img = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html) or \
-                     re.search(r'content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', html)
+        # A non-video page's og:image is the post media itself, not a video
+        # cover. Video pages still never reach this branch.
+        if not is_video_page and fmt != "audio":
+            og_img = (re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', html)
+                      or re.search(r'content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', html))
             if og_img:
                 img_u = pyhtml.unescape(og_img.group(1)).replace("&amp;", "&")
                 if img_u and not any(bad in img_u.lower() for bad in ("facebook_logo", "rsrc.php", "fb_logo")):
-                    return {"url": img_u, "title": title, "ext": "jpg", "kind": "image", "platform": "Facebook"}
+                    return {"url": img_u, "title": title, "ext": "jpg", "kind": "image",
+                            "id": media_id, "channel": author, "platform": "Facebook"}
+
+        # Some /photo?fbid=... pages omit OG tags entirely; the canonical file
+        # URI still lives in the currMedia preloader.
+        if not is_video_page and fmt != "audio":
+            idx = html.find('"currMedia"')
+            if idx != -1:
+                seg = html[idx:idx + 40000].replace("\\/", "/")
+                cm = (re.search(r'"uri":"(https:[^"]+?\.jpg[^"]*)"', seg)
+                      or re.search(r'"uri":"(https:[^"]+)"', seg))
+                if cm:
+                    img_u = pyhtml.unescape(cm.group(1)).replace("&amp;", "&").replace("\\u0026", "&")
+                    return {"url": img_u, "title": title, "ext": "jpg", "kind": "image",
+                            "id": media_id, "channel": author, "platform": "Facebook"}
     except Exception as e:
         print(f"Facebook direct scrape note: {e}", file=sys.stderr)
 
@@ -1975,87 +2124,121 @@ def resolve_pinterest(url, fmt="video"):
         except Exception:
             pass
 
-    m = re.search(r'pin/(?:[\w-]+--)?(\d+)', clean_url)
-    if m:
-        pin_id = m.group(1)
-        try:
-            headers = {
-                "User-Agent": USER_AGENT,
-                "Accept": "application/json",
-                "Referer": "https://www.pinterest.com/",
-                "X-Pinterest-Pws-Handler": "www/[username].js",
-            }
-            cookie_hdr = get_cookie_header("pinterest.com")
-            if cookie_hdr:
-                headers["Cookie"] = cookie_hdr
+    m = re.search(r'pin/(?:[\w-]+--)?([A-Za-z0-9_-]+)', clean_url)
+    if not m:
+        return {"direct_ytdlp": True, "url": clean_url, "fmt": fmt,
+                "is_yt": False, "title": "Pinterest Media"}
+    pin_id = m.group(1)
+    pin_loaded = False
 
-            payload = {"options": {"field_set_key": "unauth_react_main_pin", "id": pin_id}}
-            api_url = "https://www.pinterest.com/resource/PinResource/get/?" + urllib.parse.urlencode({"data": json.dumps(payload, separators=(',', ':'))})
-            req = urllib.request.Request(api_url, headers=headers)
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                d = json.loads(resp.read().decode("utf-8"))
-            pin = ((d.get("resource_response") or {}).get("data") or {})
-            raw_title = pin.get("title") or pin.get("grid_title") or pin.get("description") or f"Pinterest_{pin_id}"
-            title = re.sub(r'[\r\n\t]+', ' ', raw_title).strip() or f"Pinterest_{pin_id}"
+    try:
+        headers = {
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+            "Referer": "https://www.pinterest.com/",
+            "X-Pinterest-Pws-Handler": "www/[username].js",
+        }
+        cookie_hdr = get_cookie_header("pinterest.com")
+        if cookie_hdr:
+            headers["Cookie"] = cookie_hdr
 
-            videos = (pin.get("videos") or {}).get("video_list") or {}
-            if isinstance(videos, dict) and videos:
-                mp4s = [v.get("url") for k, v in videos.items() if v.get("url") and not str(v.get("url")).endswith(".m3u8")]
-                if mp4s:
-                    return {"url": mp4s[0], "title": title, "ext": "mp4", "kind": "video"}
-                m3u8s = [v.get("url") for k, v in videos.items() if v.get("url")]
-                if m3u8s:
-                    return {"url": m3u8s[0], "title": title, "ext": "mp4", "kind": "video", "is_m3u8": True}
+        payload = {"options": {"field_set_key": "unauth_react_main_pin", "id": pin_id}}
+        api_url = "https://www.pinterest.com/resource/PinResource/get/?" + urllib.parse.urlencode({
+            "source_url": f"/pin/{pin_id}/",
+            "data": json.dumps(payload, separators=(',', ':')),
+        })
+        req = urllib.request.Request(api_url, headers=headers)
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            d = json.loads(resp.read().decode("utf-8"))
+        pin = ((d.get("resource_response") or {}).get("data") or {})
+        pin_loaded = True
+        raw_title = pin.get("title") or pin.get("grid_title") or pin.get("description") or f"Pinterest_{pin_id}"
+        title = pyhtml.unescape(re.sub(r'[\r\n\t]+', ' ', raw_title)).strip() or f"Pinterest_{pin_id}"
+        author = ((pin.get("pinner") or {}).get("username") or "")
+        base = {"title": title, "platform": "Pinterest", "id": pin_id, "channel": author}
 
-            story = pin.get("story_pin_data") or {}
-            if isinstance(story, dict):
-                for page in story.get("pages", []):
-                    for block in page.get("blocks", []):
-                        if int(block.get("block_type") or 0) == 3 and isinstance(block.get("video"), dict):
-                            vlist = (block.get("video") or {}).get("video_list") or {}
-                            mp4s = [v.get("url") for k, v in vlist.items() if v.get("url") and not str(v.get("url")).endswith(".m3u8")]
-                            if mp4s:
-                                return {"url": mp4s[0], "title": title, "ext": "mp4", "kind": "video"}
-                            m3u8s = [v.get("url") for k, v in vlist.items() if v.get("url")]
-                            if m3u8s:
-                                return {"url": m3u8s[0], "title": title, "ext": "mp4", "kind": "video", "is_m3u8": True}
+        videos = (pin.get("videos") or {}).get("video_list") or {}
+        if fmt not in ("image", "photo", "album") and isinstance(videos, dict) and videos:
+            mp4s = [v.get("url") for k, v in videos.items() if v.get("url") and not _is_hls_url(v.get("url"))]
+            if mp4s:
+                return {**base, "url": mp4s[0], "ext": "mp4", "kind": "video"}
+            m3u8s = [v.get("url") for k, v in videos.items() if v.get("url")]
+            if m3u8s:
+                return {**base, "url": m3u8s[0], "ext": "mp4", "kind": "video", "is_m3u8": True}
 
-            if isinstance(story, dict) and fmt != "audio":
-                story_imgs = []
-                for page in story.get("pages", []):
-                    for block in page.get("blocks", []):
-                        img_obj = block.get("image") or {}
-                        if isinstance(img_obj, dict):
-                            i_url = (((img_obj.get("images") or {}).get("orig") or {}).get("url"))
-                            if i_url:
-                                story_imgs.append(i_url)
-                if story_imgs:
-                    if len(story_imgs) == 1:
-                        return {"url": story_imgs[0], "title": title, "ext": "jpg", "kind": "image", "platform": "Pinterest", "id": pin_id}
-                    return {"images": story_imgs, "title": title, "ext": "jpg", "kind": "album", "platform": "Pinterest", "id": pin_id}
+        story = pin.get("story_pin_data") or {}
+        if fmt not in ("image", "photo", "album") and isinstance(story, dict):
+            for page in (story.get("pages") or []):
+                for block in (page.get("blocks") or []):
+                    if int(block.get("block_type") or 0) == 3 and isinstance(block.get("video"), dict):
+                        vlist = (block.get("video") or {}).get("video_list") or {}
+                        mp4s = [v.get("url") for k, v in vlist.items() if v.get("url") and not _is_hls_url(v.get("url"))]
+                        if mp4s:
+                            return {**base, "url": mp4s[0], "ext": "mp4", "kind": "video"}
+                        m3u8s = [v.get("url") for k, v in vlist.items() if v.get("url")]
+                        if m3u8s:
+                            return {**base, "url": m3u8s[0], "ext": "mp4", "kind": "video", "is_m3u8": True}
 
-            if fmt != "audio":
-                images = pin.get("images") or {}
-                orig = images.get("orig") or {} if isinstance(images, dict) else {}
-                if orig.get("url"):
-                    ext = "png" if ".png" in str(orig["url"]).lower() else "jpg"
-                    return {"url": orig["url"], "title": title, "ext": ext, "kind": "image", "platform": "Pinterest", "id": pin_id}
-        except Exception as e:
-            print(f"Pinterest API note: {e}", file=sys.stderr)
+        if isinstance(story, dict) and fmt != "audio":
+            story_imgs = []
+            for page in (story.get("pages") or []):
+                for block in (page.get("blocks") or []):
+                    img_obj = block.get("image") or {}
+                    if isinstance(img_obj, dict):
+                        imgs = img_obj.get("images") or {}
+                        i_url = ((imgs.get("originals") or imgs.get("orig") or {}).get("url"))
+                        if i_url:
+                            story_imgs.append(i_url)
+            if story_imgs:
+                if fmt == "video":
+                    raise RuntimeError("This Pinterest pin contains images, not a video. Choose Album/Image to download it.")
+                if len(story_imgs) == 1:
+                    return {**base, "url": story_imgs[0], "ext": _image_ext_from_url(story_imgs[0]),
+                            "kind": "image"}
+                items = [{"url": u, "ext": _image_ext_from_url(u), "kind": "image"} for u in story_imgs]
+                return {**base, "kind": "album", "items": items, "ext": "jpg"}
 
         if fmt not in ("audio", "video"):
-            try:
-                req_html = urllib.request.Request(clean_url, headers={"User-Agent": USER_AGENT})
-                with urllib.request.urlopen(req_html, timeout=4) as resp:
-                    p_html = resp.read().decode("utf-8", errors="ignore")
-                og_img = re.search(r'property=["\']og:image["\']\s+content=["\']([^"\']+)["\']', p_html)
-                if og_img:
-                    img_u = pyhtml.unescape(og_img.group(1)).replace("&amp;", "&")
-                    if img_u:
-                        ext = "png" if ".png" in img_u.lower() else "jpg"
-                        return {"url": img_u, "title": f"Pinterest_{pin_id}", "ext": ext, "kind": "image", "platform": "Pinterest", "id": pin_id}
-            except Exception:
-                pass
+            images = pin.get("images") or {}
+            orig = images.get("orig") or {} if isinstance(images, dict) else {}
+            if orig.get("url"):
+                return {**base, "url": orig["url"], "ext": _image_ext_from_url(orig["url"]),
+                        "kind": "image"}
+        if fmt == "video" and pin_loaded:
+            raise RuntimeError("This Pinterest pin contains an image, not a video. Choose Album/Image to download it.")
+    except RuntimeError:
+        raise
+    except Exception as e:
+        print(f"Pinterest API note: {e}", file=sys.stderr)
+
+    if fmt in ("video", "audio"):
+        try:
+            req_html = urllib.request.Request(clean_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req_html, timeout=4) as resp:
+                p_html = resp.read().decode("utf-8", errors="ignore")
+            og_vid = _meta_content(p_html, "og:video") or _meta_content(p_html, "og:video:secure_url")
+            if og_vid:
+                vurl = pyhtml.unescape(og_vid).replace("&amp;", "&")
+                if vurl and vurl.startswith("http"):
+                    return {"url": vurl, "title": f"Pinterest_{pin_id}", "ext": "mp4",
+                            "kind": "video", "platform": "Pinterest", "id": pin_id}
+        except Exception:
+            pass
+
+    if fmt not in ("audio", "video"):
+        try:
+            req_html = urllib.request.Request(clean_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req_html, timeout=4) as resp:
+                p_html = resp.read().decode("utf-8", errors="ignore")
+            og_img = _meta_content(p_html, "og:image") or _meta_content(p_html, "og:image:secure_url")
+            if og_img:
+                img_u = pyhtml.unescape(og_img).replace("&amp;", "&")
+                if img_u:
+                    return {"url": img_u, "title": f"Pinterest_{pin_id}",
+                            "ext": _image_ext_from_url(img_u), "kind": "image",
+                            "platform": "Pinterest", "id": pin_id}
+        except Exception:
+            pass
 
     return {
         "direct_ytdlp": True,
@@ -2065,9 +2248,138 @@ def resolve_pinterest(url, fmt="video"):
         "title": "Pinterest Media"
     }
 
+def _reddit_post_id(url):
+    m = re.search(r'/(?:comments|comment|gallery)/([A-Za-z0-9]{5,7})(?:/|$)', url or "", re.I)
+    if m:
+        return m.group(1)
+    m = re.search(r'redd\.it/([A-Za-z0-9]{5,7})(?:/|$)', url or "", re.I)
+    return m.group(1) if m else ""
+
+
+def _reddit_title_from_url(url, post_id=""):
+    m = re.search(r'/comments/[A-Za-z0-9]+/([^/?#]+)', url or "")
+    if m:
+        slug = urllib.parse.unquote(m.group(1)).replace("_", " ").strip()
+        if slug:
+            return slug
+    return f"Reddit_{post_id}" if post_id else "Reddit Media"
+
+
+def _reddit_media_from_post(post, fmt="video", url=""):
+    """Normalise a Reddit post JSON object (live or archive) into media info."""
+    if not isinstance(post, dict):
+        return None
+    title = (post.get("title") or _reddit_title_from_url(url)).strip() or "Reddit Media"
+    pid = str(post.get("id") or "")
+    chain = [post]
+    for cp in (post.get("crosspost_parent_list") or []):
+        if isinstance(cp, dict):
+            chain.append(cp)
+
+    for p in chain:
+        if not isinstance(p, dict):
+            continue
+        gallery = p.get("media_metadata") or {}
+        if isinstance(gallery, dict) and gallery and fmt != "audio":
+            gallery_order = (p.get("gallery_data") or {}).get("items") or []
+            ordered_ids = [it.get("media_id") for it in gallery_order
+                           if isinstance(it, dict) and it.get("media_id") in gallery]
+            ids = ordered_ids or list(gallery.keys())
+            items = []
+            for mid in ids:
+                meta = (gallery.get(mid) or {})
+                s_obj = (meta.get("s") or {})
+                e = str(meta.get("e") or "").lower()
+                if e in ("animatedimage", "redditvideo") or s_obj.get("mp4"):
+                    src = s_obj.get("mp4") or s_obj.get("gif") or s_obj.get("u")
+                    kind = "video" if s_obj.get("mp4") else "image"
+                else:
+                    src = s_obj.get("u") or s_obj.get("gif")
+                    kind = "image"
+                if not src:
+                    continue
+                src = pyhtml.unescape(str(src)).replace("&amp;", "&")
+                ext = "mp4" if kind == "video" else _image_ext_from_url(src)
+                items.append({"url": src, "ext": ext, "kind": kind})
+            if items:
+                return {"kind": "album", "items": items, "title": title,
+                        "ext": "jpg", "platform": "Reddit", "id": pid,
+                        "channel": p.get("author") or p.get("subreddit") or ""}
+
+        post_url = pyhtml.unescape(p.get("url") or "").replace("&amp;", "&")
+        low = post_url.lower()
+        if fmt != "audio" and post_url:
+            if any(e in low for e in (".jpg", ".jpeg", ".png", ".webp", ".gif")):
+                ext = "png" if ".png" in low else ("gif" if ".gif" in low else "jpg")
+                return {"url": post_url, "title": title, "ext": ext,
+                        "kind": "image", "platform": "Reddit", "id": pid}
+
+        for media_key in ("media", "secure_media"):
+            media = p.get(media_key) or {}
+            rv = media.get("reddit_video") if isinstance(media, dict) else None
+            if not isinstance(rv, dict) or not rv:
+                continue
+            # HLS carries the separate audio track; fallback_url is video-only.
+            hls_url = rv.get("hls_url")
+            if hls_url:
+                return {"url": hls_url, "title": title, "ext": "mp4", "kind": "video",
+                        "is_m3u8": True, "platform": "Reddit", "id": pid,
+                        "headers": {"User-Agent": USER_AGENT}}
+            fallback = rv.get("fallback_url")
+            if fallback:
+                return {"url": fallback, "title": title, "ext": "mp4", "kind": "video",
+                        "platform": "Reddit", "id": pid,
+                        "headers": {"User-Agent": USER_AGENT}}
+
+        preview_video = (((p.get("preview") or {}).get("reddit_video_preview")) or {})
+        if isinstance(preview_video, dict) and preview_video.get("fallback_url"):
+            return {"url": preview_video["fallback_url"], "title": title, "ext": "mp4",
+                    "kind": "video", "platform": "Reddit", "id": pid,
+                    "headers": {"User-Agent": USER_AGENT}}
+
+        if fmt in ("photo", "image", "album"):
+            preview_imgs = ((p.get("preview") or {}).get("images")) or []
+            if preview_imgs:
+                src_u = (((preview_imgs[0] or {}).get("source")) or {}).get("url")
+                if src_u:
+                    clean_src = pyhtml.unescape(src_u).replace("&amp;", "&")
+                    ext = "png" if ".png" in clean_src.lower() else "jpg"
+                    return {"url": clean_src, "title": title, "ext": ext,
+                            "kind": "image", "platform": "Reddit", "id": pid}
+    return None
+
+
+def _fetch_reddit_archive(post_id):
+    """Read post metadata from a public Reddit archive when reddit.com blocks us."""
+    if not post_id:
+        return None
+    endpoints = [
+        f"https://arctic-shift.photon-reddit.com/api/posts/ids?ids={urllib.parse.quote(post_id)}",
+        f"https://api.pullpush.io/reddit/search/submission/?ids={urllib.parse.quote(post_id)}",
+    ]
+    for ep in endpoints:
+        try:
+            req = urllib.request.Request(ep, headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/json",
+            })
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            rows = data.get("data") if isinstance(data, dict) else None
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if isinstance(row, dict) and (not post_id or str(row.get("id")) == post_id):
+                    return row
+        except Exception as e:
+            print(f"Reddit archive source note ({urllib.parse.urlparse(ep).hostname}): {e}", file=sys.stderr)
+    return None
+
+
 def resolve_reddit(url, fmt="video"):
     update_status("resolving", title="Resolving Reddit media...")
     clean_url = expand_shortlink_fast(url, timeout=3.5)
+    post_id = _reddit_post_id(clean_url)
 
     p = urllib.parse.urlparse(clean_url)
     clean_path = p.path.rstrip("/")
@@ -2107,10 +2419,27 @@ def resolve_reddit(url, fmt="video"):
                 dl_url = "https:" + dl_url
             if not dl_url.startswith("http"):
                 dl_url = urllib.parse.urljoin(rs_url, dl_url)
-            title_m = re.search(r'<title>(.*?)</title>', rs_html)
-            t = title_m.group(1) if title_m else "Reddit Video"
-            t = re.sub(r'\s*-\s*Reddit Video Downloader.*$', '', t, flags=re.I).strip()
-            return {"url": dl_url, "title": t or "Reddit Video", "ext": "mp4", "kind": "video"}
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(dl_url).query)
+            video_url = (query.get("video_url") or [""])[0].strip()
+            audio_url = (query.get("audio_url") or [""])[0].strip()
+            if audio_url.lower() in ("false", "0", "none", "null"):
+                audio_url = ""
+            media_re = r'^https?://v\.redd\.it/[A-Za-z0-9]+/.+\.mp4(?:\?.*)?$'
+            if not re.match(media_re, video_url):
+                raise RuntimeError("rapidsave returned no playable video")
+            if audio_url and not re.match(media_re, audio_url):
+                audio_url = ""
+            h2 = re.search(r'<h2[^>]*>(.*?)</h2>', rs_html, re.S)
+            if h2:
+                title = pyhtml.unescape(re.sub(r'<[^>]+>', '', h2.group(1))).strip()
+            else:
+                title = _reddit_title_from_url(clean_url, post_id)
+            item = {"url": video_url, "title": title or _reddit_title_from_url(clean_url, post_id),
+                    "ext": "mp4", "kind": "video", "platform": "Reddit", "id": post_id,
+                    "headers": {"User-Agent": USER_AGENT, "Referer": "https://www.reddit.com/"}}
+            if audio_url:
+                item["audio_url"] = audio_url
+            return item
     except Exception as re_err:
         print(f"Reddit rapidsave mirror note: {re_err}", file=sys.stderr)
 
@@ -2138,56 +2467,31 @@ def resolve_reddit(url, fmt="video"):
                         post_root = ((data[0] or {}).get("data") or {})
                         children = post_root.get("children") or [{}]
                         post = ((children[0] or {}).get("data")) or {}
-                        title = post.get("title") or "Reddit Media"
-
-                        gallery = (post.get("media_metadata") or {})
-                        if isinstance(gallery, dict) and gallery:
-                            images = []
-                            for k, meta in gallery.items():
-                                meta = (meta or {})
-                                s_obj = (meta.get("s") or {})
-                                src = s_obj.get("u") or s_obj.get("mp4")
-                                if src:
-                                    images.append(pyhtml.unescape(src).replace("&amp;", "&"))
-                            if images:
-                                return {"images": images, "title": title, "ext": "jpg", "kind": "album"}
-
-                        post_url = pyhtml.unescape(post.get("url") or "")
-                        if any(ext in post_url.lower() for ext in (".jpg", ".jpeg", ".png", ".webp")):
-                            ext = "png" if ".png" in post_url.lower() else "jpg"
-                            return {"url": post_url, "title": title, "ext": ext, "kind": "image", "platform": "Reddit"}
-
-                        media = post.get("media") or post.get("secure_media") or ((post.get("preview") or {}).get("reddit_video_preview"))
-                        media = (media or {})
-                        rv = (media.get("reddit_video") if isinstance(media.get("reddit_video"), dict) else media) or {}
-                        fallback = rv.get("fallback_url")
-                        if fallback:
-                            return {
-                                "url": fallback,
-                                "title": title,
-                                "ext": "mp4",
-                                "kind": "video"
-                            }
-
-                        if fmt in ("photo", "image", "album"):
-                            preview_imgs = ((post.get("preview") or {}).get("images")) or []
-                            if preview_imgs:
-                                src_u = (((preview_imgs[0] or {}).get("source")) or {}).get("url")
-                                if src_u:
-                                    clean_src = pyhtml.unescape(src_u).replace("&amp;", "&")
-                                    ext = "png" if ".png" in clean_src.lower() else "jpg"
-                                    return {"url": clean_src, "title": title, "ext": ext, "kind": "image", "platform": "Reddit"}
+                        info = _reddit_media_from_post(post, fmt, clean_url)
+                        if info:
+                            return info
                 except Exception:
                     continue
     except Exception as e:
         print(f"Reddit JSON candidates note: {e}", file=sys.stderr)
+
+    # reddit.com frequently answers 403 to mobile/carrier IPs. The public
+    # archives keep the same post JSON (including hls_url), so use them when
+    # the live endpoint is unavailable.
+    if post_id:
+        update_status("resolving", title="Checking Reddit archive...")
+        archived = _fetch_reddit_archive(post_id)
+        if archived:
+            info = _reddit_media_from_post(archived, fmt, clean_url)
+            if info:
+                return info
 
     return {
         "direct_ytdlp": True,
         "url": clean_url,
         "fmt": fmt,
         "is_yt": False,
-        "title": "Reddit Media"
+        "title": _reddit_title_from_url(clean_url, post_id)
     }
 
 def resolve_twitter(url, fmt="video"):
@@ -2210,7 +2514,9 @@ def resolve_twitter(url, fmt="video"):
     # Pick one cookie jar and keep it consistent. Mixing `ct0` from one domain
     # with an `auth_token` from another produces a session X always rejects, and
     # a header built from a different filter can leak an unrelated cookie.
-    cookies_map = load_cookies("x.com") or load_cookies("twitter.com")
+    jars = [load_cookies("x.com"), load_cookies("twitter.com")]
+    cookies_map = next((j for j in jars if j.get("auth_token") and j.get("ct0")), {}) \
+        or next((j for j in jars if j), {})
     cookie_hdr = "; ".join(f"{k}={v}" for k, v in cookies_map.items()) if cookies_map else ""
 
     csrf = cookies_map.get("ct0")
@@ -2255,6 +2561,11 @@ def resolve_twitter(url, fmt="video"):
             result = ((data.get("data") or {}).get("tweetResult") or {}).get("result") or {}
             legacy = ((result.get("tweet") or {}).get("legacy") if isinstance(result.get("tweet"), dict) else result.get("legacy")) or {}
             media_list = (legacy.get("extended_entities") or {}).get("media") or (legacy.get("entities") or {}).get("media") or []
+            if not media_list:
+                quoted = ((result.get("quoted_status_result") or {}).get("result") or {})
+                quoted = quoted.get("tweet") if isinstance(quoted.get("tweet"), dict) else quoted
+                qlegacy = (quoted.get("legacy") or {})
+                media_list = (qlegacy.get("extended_entities") or {}).get("media") or (qlegacy.get("entities") or {}).get("media") or []
             if media_list:
                 title = legacy.get("full_text") or f"Tweet_{status_id}"
                 fb_lambda = lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt, "is_yt": False, "title": title, "channel": author, "id": status_id, "platform": "Twitter"}
@@ -2274,7 +2585,7 @@ def resolve_twitter(url, fmt="video"):
                     elif mtype == "photo":
                         p_url = media.get("media_url_https")
                         if p_url:
-                            images.append(p_url)
+                            images.append(_twimg_orig(p_url))
                 if has_video_in_media:
                     return fb_lambda()
                 if images and fmt != "audio":
@@ -2310,16 +2621,25 @@ def resolve_twitter(url, fmt="video"):
             except Exception:
                 continue
 
-    def _pick_mp4(candidates):
-        """Return the highest-bitrate MP4 from a list of variant dicts."""
-        mp4s = [c for c in candidates
-                if isinstance(c, dict)
-                and str(c.get("content_type") or c.get("container") or "").lower() in
-                ("video/mp4", "mp4", "")
-                and c.get("url")]
+    def _pick_mp4(candidates, want_audio=False):
+        """Return the best MP4 from variant dicts; lowest for audio requests."""
+        mp4s = []
+        for c in candidates:
+            if not isinstance(c, dict):
+                continue
+            formats = c.get("formats") or []
+            if isinstance(formats, list):
+                for f in formats:
+                    if not isinstance(f, dict) or not f.get("url"):
+                        continue
+                    if str(f.get("container") or f.get("content_type") or "").lower() in ("mp4", "video/mp4") or str(f.get("url","")).lower().split("?")[0].endswith(".mp4"):
+                        mp4s.append(f)
+            url = c.get("url")
+            if url and str(url).lower().split("?")[0].endswith(".mp4"):
+                mp4s.append(c)
         if not mp4s:
             return None
-        mp4s.sort(key=lambda c: int(c.get("bitrate") or 0), reverse=True)
+        mp4s.sort(key=lambda c: int(c.get("bitrate") or 0), reverse=not want_audio)
         return mp4s[0].get("url")
 
     def _fx_media(data):
@@ -2332,7 +2652,14 @@ def resolve_twitter(url, fmt="video"):
         tweet = (data.get("tweet") or {})
         media = (tweet.get("media") or {})
         videos = list(media.get("videos") or [])
-        photos = [p.get("url") for p in (media.get("photos") or []) if (p or {}).get("url")]
+        photos = [_twimg_orig(p.get("url")) for p in (media.get("photos") or []) if (p or {}).get("url")]
+        # A quote/repost can carry the only downloadable media. Prefer the
+        # outer post when it has media; otherwise fall back to the quote.
+        quote_media = (((tweet.get("quote") or {}).get("media")) or {})
+        if not videos:
+            videos = list(quote_media.get("videos") or [])
+        if not photos:
+            photos = [_twimg_orig(p.get("url")) for p in (quote_media.get("photos") or []) if (p or {}).get("url")]
 
         for m in (data.get("media_extended") or []):
             m = (m or {})
@@ -2340,12 +2667,12 @@ def resolve_twitter(url, fmt="video"):
             if mtype in ("video", "gif", "animated_gif"):
                 videos.append(m)
             elif mtype == "image" and m.get("url"):
-                photos.append(m.get("url"))
+                photos.append(_twimg_orig(m.get("url")))
 
         if data.get("video_url"):
             videos.append({"url": data["video_url"]})
         if not photos and data.get("mediaURLs"):
-            photos = [u for u in (data.get("mediaURLs") or []) if u and u not in photos]
+            photos = [_twimg_orig(u) for u in (data.get("mediaURLs") or []) if u and u not in photos]
         return videos, photos
 
     has_video_indicator = False
@@ -2355,7 +2682,9 @@ def resolve_twitter(url, fmt="video"):
             continue
         tweet_fallback = (data.get("tweet") or {})
         title = data.get("text") or tweet_fallback.get("text") or f"Tweet_{status_id}"
-        g_auth = ((data.get("author") or {}).get("screen_name")) or data.get("user_screen_name") or author
+        g_auth = ((((data.get("tweet") or {}).get("author") or {}).get("screen_name"))
+                  or ((data.get("author") or {}).get("screen_name"))
+                  or data.get("user_screen_name") or author)
         fb_lambda = lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt, "is_yt": False, "title": title, "channel": g_auth, "id": status_id, "platform": "Twitter"}
 
         v_url = None
@@ -2363,7 +2692,7 @@ def resolve_twitter(url, fmt="video"):
             videos, _ = _fx_media(data)
             if videos:
                 has_video_indicator = True
-                v_url = _pick_mp4(videos)
+                v_url = _pick_mp4(videos, want_audio=(fmt == "audio"))
         elif "syndication" in ep:
             for md in (data.get("mediaDetails") or []):
                 md = (md or {})
@@ -2392,12 +2721,22 @@ def resolve_twitter(url, fmt="video"):
             "platform": "Twitter"
         }
 
+    if fmt == "audio":
+        for ep, data in results:
+            data = (data or {})
+            if "fxtwitter" in ep or "vxtwitter" in ep:
+                _, photos = _fx_media(data)
+                if photos:
+                    raise RuntimeError("Cannot extract audio: this post only contains photos/images.")
+
     if fmt != "audio":
         for ep, data in results:
             data = (data or {})
             tweet_fallback_p = (data.get("tweet") or {})
             title = data.get("text") or tweet_fallback_p.get("text") or f"Tweet_{status_id}"
-            g_auth = ((data.get("author") or {}).get("screen_name")) or data.get("user_screen_name") or author
+            g_auth = ((((data.get("tweet") or {}).get("author") or {}).get("screen_name"))
+                      or ((data.get("author") or {}).get("screen_name"))
+                      or data.get("user_screen_name") or author)
             fb_lambda = lambda: {"direct_ytdlp": True, "url": clean_url, "fmt": fmt, "is_yt": False, "title": title, "channel": g_auth, "id": status_id, "platform": "Twitter"}
 
             photos = []
@@ -2783,7 +3122,7 @@ def get_ffmpeg_binary():
     for c in candidates:
         if os.path.isfile(c) and os.access(c, os.X_OK):
             try:
-                r = subprocess.run([c, "-version"], capture_output=True, timeout=2, env=env)
+                r = subprocess.run([c, "-version"], capture_output=True, timeout=5, env=env)
                 if r.returncode == 0:
                     return c
             except Exception:
@@ -2791,7 +3130,7 @@ def get_ffmpeg_binary():
     w = shutil.which("ffmpeg")
     if w:
         try:
-            r = subprocess.run([w, "-version"], capture_output=True, timeout=2, env=env)
+            r = subprocess.run([w, "-version"], capture_output=True, timeout=5, env=env)
             if r.returncode == 0:
                 return w
         except Exception:
@@ -2813,7 +3152,7 @@ def get_ffprobe_binary():
     for c in candidates:
         if os.path.isfile(c) and os.access(c, os.X_OK):
             try:
-                r = subprocess.run([c, "-version"], capture_output=True, timeout=2, env=env)
+                r = subprocess.run([c, "-version"], capture_output=True, timeout=5, env=env)
                 if r.returncode == 0:
                     return c
             except Exception:
@@ -2821,12 +3160,20 @@ def get_ffprobe_binary():
     w = shutil.which("ffprobe")
     if w:
         try:
-            r = subprocess.run([w, "-version"], capture_output=True, timeout=2, env=env)
+            r = subprocess.run([w, "-version"], capture_output=True, timeout=5, env=env)
             if r.returncode == 0:
                 return w
         except Exception:
             pass
     return None
+
+def _bsky_image_url(url):
+    """Force the Bluesky CDN to serve JPEG instead of WebP bytes."""
+    u = str(url or "")
+    if "cdn.bsky.app" in u and not u.endswith("@jpeg"):
+        return u + "@jpeg"
+    return u
+
 
 def resolve_bluesky(url, fmt="video"):
     update_status("resolving", title="Resolving Bluesky media...")
@@ -2843,6 +3190,7 @@ def resolve_bluesky(url, fmt="video"):
         post = (data.get("thread") or {}).get("post") or {}
         author_info = post.get("author") or {}
         author = author_info.get("handle") or actor
+        author_did = author_info.get("did") or ""
         raw_text = ((post.get("record") or {}).get("text") or "").strip()
         clean_text = re.sub(r'[\r\n\t]+', ' ', raw_text).strip()
         title = clean_text[:60].strip() if clean_text else f"Bluesky post by {author}"
@@ -2853,9 +3201,36 @@ def resolve_bluesky(url, fmt="video"):
             embed = embed.get("media") or {}
 
         embed_type = embed.get("$type", "")
+        playlist_url = embed.get("playlist") if isinstance(embed, dict) else None
 
-        if "video" in embed_type or "playlist" in embed:
-            playlist_url = embed.get("playlist")
+        # Prefer the original blob: the HLS master caps most videos at 720p.
+        record_embed = ((post.get("record") or {}).get("embed") or {})
+        if isinstance(record_embed, dict) and record_embed.get("$type") == "app.bsky.embed.recordWithMedia":
+            record_embed = record_embed.get("media") or {}
+        blob_cid = ""
+        if isinstance(record_embed, dict):
+            video_rec = record_embed.get("video") or {}
+            if isinstance(video_rec, dict):
+                ref = video_rec.get("ref") or {}
+                if isinstance(ref, dict):
+                    blob_cid = ref.get("$link") or ""
+        blob_url = ""
+        if blob_cid and author_did:
+            blob_url = "https://bsky.social/xrpc/com.atproto.sync.getBlob?" + urllib.parse.urlencode({
+                "did": author_did, "cid": blob_cid,
+            })
+
+        if fmt not in ("photo", "image", "album") and (blob_url or playlist_url or "video" in embed_type):
+            if blob_url:
+                item = {"url": blob_url, "title": title, "id": rkey, "ext": "mp4",
+                        "kind": "video", "platform": "Bluesky", "author": author,
+                        "channel": author}
+                if playlist_url:
+                    item["fallback"] = lambda: {"url": playlist_url, "title": title, "id": rkey,
+                                                "ext": "mp4", "kind": "video", "is_m3u8": True,
+                                                "platform": "Bluesky", "author": author,
+                                                "channel": author}
+                return item
             if playlist_url:
                 return {
                     "url": playlist_url,
@@ -2869,10 +3244,14 @@ def resolve_bluesky(url, fmt="video"):
                 }
 
         images = embed.get("images") or []
+        if images and fmt == "audio":
+            raise RuntimeError("This Bluesky post only contains photos; there is no audio track.")
+        if images and fmt == "video":
+            raise RuntimeError("This Bluesky post only contains photos, not a video. Choose Album/Image to download it.")
         if images and fmt != "audio":
             if len(images) == 1:
                 img0 = (images[0] or {})
-                img_url = img0.get("fullsize") or img0.get("thumb")
+                img_url = _bsky_image_url(img0.get("fullsize") or img0.get("thumb"))
                 if img_url:
                     return {
                         "url": img_url,
@@ -2887,7 +3266,7 @@ def resolve_bluesky(url, fmt="video"):
             items = []
             for img in images:
                 img = (img or {})
-                i_url = img.get("fullsize") or img.get("thumb")
+                i_url = _bsky_image_url(img.get("fullsize") or img.get("thumb"))
                 if i_url:
                     items.append({"url": i_url, "ext": "jpg", "kind": "image"})
             return {
@@ -2901,52 +3280,107 @@ def resolve_bluesky(url, fmt="video"):
                 "channel": author
             }
 
+    except RuntimeError:
+        raise
     except Exception as e:
         print(f"Bluesky API note: {e}", file=sys.stderr)
 
     return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False, "title": f"Bluesky_{rkey}", "platform": "Bluesky"}
 
+
 def resolve_threads(url, fmt="video"):
     update_status("resolving", title="Resolving Threads media...")
     m = re.search(r'threads\.(?:net|com)/(?:@[^/]+/post|t)/([A-Za-z0-9_-]+)', url)
     post_id = m.group(1) if m else hashlib.md5(url.encode()).hexdigest()[:8]
-    try:
-        hdrs = {
-            "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9"
-        }
-        cookie_hdr = get_cookie_header("threads.net") or get_cookie_header("threads.com")
-        if cookie_hdr:
-            hdrs["Cookie"] = cookie_hdr
-        req = urllib.request.Request(url, headers=hdrs)
+    m_auth = re.search(r'threads\.(?:net|com)/@([^/]+)', url)
+    author = m_auth.group(1) if m_auth else None
+
+    hdrs = {
+        "User-Agent": "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9"
+    }
+    cookie_hdr = get_cookie_header("threads.net") or get_cookie_header("threads.com")
+    if cookie_hdr:
+        hdrs["Cookie"] = cookie_hdr
+
+    def _fetch(page_url):
+        req = urllib.request.Request(page_url, headers=hdrs)
         with urllib.request.urlopen(req, timeout=6) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-        og_vid = re.search(r'property=["\']og:video(?::secure_url)?["\'][^>]+content=["\']([^"\']+)["\']', html) or \
-                 re.search(r'content=["\']([^"\']+)["\'][^>]+property=["\']og:video(?::secure_url)?["\']', html)
-        if og_vid:
-            vurl = pyhtml.unescape(og_vid.group(1)).replace("&amp;", "&")
-            og_title = re.search(r'property=["\']og:title["\']\s+content=["\']([^"\']+)["\']', html)
-            title = pyhtml.unescape(og_title.group(1)).strip() if og_title else f"Threads_{post_id}"
-            m_auth = re.search(r'threads\.(?:net|com)/@([^/]+)', url)
-            author = m_auth.group(1) if m_auth else None
-            return {"url": vurl, "title": title, "ext": "mp4", "kind": "video", "id": post_id, "channel": author, "platform": "Threads"}
-        if fmt not in ("audio", "video"):
-            images = re.findall(r'property=["\']og:image["\']\s+content=["\']([^"\']+)["\']', html)
-            if not images:
-                images = re.findall(r'content=["\']([^"\']+)["\']\s+property=["\']og:image["\']', html)
-            if images:
-                images = [pyhtml.unescape(u).replace("&amp;", "&") for u in images]
-                og_title = re.search(r'property=["\']og:title["\']\s+content=["\']([^"\']+)["\']', html)
-                title = pyhtml.unescape(og_title.group(1)).strip() if og_title else f"Threads_{post_id}"
-                m_auth = re.search(r'threads\.(?:net|com)/@([^/]+)', url)
-                author = m_auth.group(1) if m_auth else None
-                if len(images) == 1:
-                    return {"url": images[0], "title": title, "ext": "jpg", "kind": "image", "id": post_id, "channel": author, "platform": "Threads"}
-                return {"images": images, "title": title, "ext": "jpg", "kind": "album", "id": post_id, "channel": author, "platform": "Threads"}
+            return resp.geturl(), resp.read().decode("utf-8", errors="ignore")
+
+    parsed = urllib.parse.urlparse(url)
+    title = ""
+    html = ""
+    try:
+        final_url, html = _fetch(url)
+        if not author:
+            fa = re.search(r'threads\.(?:net|com)/@([^/]+)/post', final_url)
+            if fa:
+                author = fa.group(1)
+        raw_title = (_meta_content(html, "og:description")
+                     or _meta_content(html, "og:title")
+                     or _meta_content(html, "twitter:description") or "")
+        title = pyhtml.unescape(re.sub(r'[\r\n\t]+', ' ', raw_title)).strip()
+        if title.lower() in ("threads", "threads • log in"):
+            title = ""
     except Exception as e:
-        print(f"Threads OG scrape note: {e}", file=sys.stderr)
-    return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False, "title": f"Threads_{post_id}", "platform": "Threads"}
+        print(f"Threads page note: {e}", file=sys.stderr)
+
+    # Meta removed og:video from Threads pages, but the public /embed endpoint
+    # still server-renders the real <video><source> tags for a post.
+    base = parsed._replace(query="", fragment="").geturl().rstrip("/")
+    if not base.endswith("/embed"):
+        base += "/embed"
+    embed_html = ""
+    try:
+        _, embed_html = _fetch(base)
+    except Exception as e:
+        print(f"Threads embed note: {e}", file=sys.stderr)
+
+    sources = []
+    if embed_html:
+        for src in re.findall(r'<source[^>]+src=["\']([^"\']+)["\']', embed_html):
+            src = pyhtml.unescape(src).replace("&amp;", "&")
+            if src.startswith("http") and src not in sources:
+                sources.append(src)
+        if not sources:
+            for src in re.findall(r'"video_versions"\s*:\s*\[.*?"url"\s*:\s*"([^"]+)"', embed_html, re.S):
+                src = src.replace("\\/", "/")
+                if src.startswith("http") and src not in sources:
+                    sources.append(src)
+
+    if sources:
+        base_info = {"title": title or f"Threads_{post_id}", "id": post_id,
+                     "channel": author, "platform": "Threads"}
+        if len(sources) == 1:
+            return {**base_info, "url": sources[0], "ext": "mp4", "kind": "video"}
+        return {**base_info, "kind": "album", "ext": "mp4",
+                "items": [{"url": src, "ext": "mp4", "kind": "video"} for src in sources]}
+
+    if fmt in ("photo", "image", "album"):
+        images = []
+        if embed_html:
+            for src in re.findall(r'<img[^>]+src=["\']([^"\']+)["\']', embed_html):
+                src = pyhtml.unescape(src).replace("&amp;", "&")
+                if src.startswith("http") and "cdninstagram" in src and src not in images:
+                    images.append(src)
+        if not images:
+            images = [pyhtml.unescape(u).replace("&amp;", "&")
+                      for u in re.findall(r'property=["\']og:image["\']\s+content=["\']([^"\']+)["\']', html)]
+        if images:
+            if len(images) == 1:
+                return {"url": images[0], "title": title or f"Threads_{post_id}",
+                        "ext": "jpg", "kind": "image", "id": post_id, "channel": author,
+                        "platform": "Threads"}
+            return {"images": images, "title": title or f"Threads_{post_id}",
+                    "ext": "jpg", "kind": "album", "id": post_id, "channel": author,
+                    "platform": "Threads"}
+
+    if fmt == "audio":
+        raise RuntimeError("This Threads post only contains photos; there is no audio track.")
+    raise RuntimeError("Threads returned no downloadable media. The post may be private, deleted, or require login.")
+
 
 def _dns_is_poisoned(host):
     """Detect ISP-level DNS poisoning for a known-good host.
@@ -2988,9 +3422,30 @@ def _dns_is_poisoned(host):
     return not (local & trusted)
 
 
+def _normalize_streamable_url(raw):
+    """Repair the mixed absolute/relative URLs Streamable returns.
+
+    The API now emits values such as ``https:https://cdn...`` and ``//cdn...``
+    depending on the edge that served the request. Both shapes are valid JSON
+    strings but unusable by urllib, so normalize them to one https URL.
+    """
+    u = str(raw or "").strip()
+    for _ in range(3):
+        low = u.lower()
+        if low.startswith(("https:http://", "https:https://", "http:http://", "http:https://")):
+            u = u.split(":", 1)[1]
+        else:
+            break
+    if u.startswith("//"):
+        u = "https:" + u
+    elif u and not re.match(r'(?i)^https?://', u):
+        u = "https://" + u.lstrip("/")
+    return u
+
+
 def resolve_streamable(url, fmt="video"):
     update_status("resolving", title="Resolving Streamable media...")
-    m = re.search(r'streamable\.com/(?:e/)?([A-Za-z0-9]+)', url)
+    m = re.search(r'streamable\.com/(?:(?:e|o)/)?([A-Za-z0-9]{2,})', url)
     if not m:
         return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False, "title": "Streamable Video"}
     vid_id = m.group(1)
@@ -3000,13 +3455,12 @@ def resolve_streamable(url, fmt="video"):
             d = json.loads(resp.read().decode("utf-8"))
         title = d.get("title") or f"Streamable_{vid_id}"
         files = d.get("files") or {}
-        for key in ("mp4", "mp4-720", "mp4-mobile"):
+        for key in ("mp4", "mp4-720", "mp4-mobile", "original"):
             f = files.get(key) or {}
             if f.get("url"):
-                mp4_url = f["url"]
-                if not mp4_url.startswith("http"):
-                    mp4_url = "https:" + mp4_url
-                return {"url": mp4_url, "title": title, "ext": "mp4", "kind": "video", "id": vid_id, "platform": "Streamable"}
+                mp4_url = _normalize_streamable_url(f["url"])
+                if mp4_url and re.match(r'(?i)^https?://', mp4_url):
+                    return {"url": mp4_url, "title": title, "ext": "mp4", "kind": "video", "id": vid_id, "platform": "Streamable"}
     except Exception as e:
         print(f"Streamable API note: {e}", file=sys.stderr)
         if _dns_is_poisoned("api.streamable.com"):
@@ -3015,6 +3469,7 @@ def resolve_streamable(url, fmt="video"):
                 "Public DNS resolves it correctly, so this is not a module fault. "
                 "Try a different network or a DNS-over-HTTPS / VPN setup.")
     return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False, "title": f"Streamable_{vid_id}", "platform": "Streamable"}
+
 
 def resolve_bilibili(url, fmt="video"):
     """Hand Bilibili to the native yt-dlp extractor.
@@ -3159,7 +3614,8 @@ def _purge_stale_partials(outdir, since):
 def download_with_ytdlp_direct(url, outdir, fmt="video", format_id=None, height=None,
                                is_playlist=False, audio_format=None,
                                playlist_start=None, playlist_end=None,
-                               sub_langs=None, is_yt=None, vault_hint=None):
+                               sub_langs=None, is_yt=None, vault_hint=None,
+                               headers=None, out_path=None):
     url = str(url or "").strip()
     if not re.match(r'(?i)^https?://', url):
         raise RuntimeError("Unsupported media URL scheme")
@@ -3174,6 +3630,10 @@ def download_with_ytdlp_direct(url, outdir, fmt="video", format_id=None, height=
     cookie_arg = ["--cookies", COOKIES_PATH] if os.path.exists(COOKIES_PATH) else []
     ffmpeg_bin = get_ffmpeg_binary()
     ffmpeg_arg = ["--ffmpeg-location", ffmpeg_bin] if ffmpeg_bin else []
+    hdr_args = []
+    for hk, hv in (headers or {}).items():
+        if hv:
+            hdr_args += ["--add-header", f"{hk}:{hv}"]
 
     # Audio extraction always shells out to FFmpeg, so bail out early with a
     # clear message instead of letting yt-dlp die mid-run on a cryptic note.
@@ -3210,14 +3670,17 @@ def download_with_ytdlp_direct(url, outdir, fmt="video", format_id=None, height=
         target_audio_fmt = "mp3"
 
     if fmt == "audio":
+        # Never start these selectors with `ba/`: that alias matches
+        # `bestaudio/best` first and makes every later [ext=...] preference
+        # unreachable (m4a used to download Opus and re-encode it).
         if target_audio_fmt == "flac":
-            format_arg = ["-f", "ba/bestaudio/best", "-x", "--audio-format", "flac", "--audio-quality", "0"]
+            format_arg = ["-f", "bestaudio/best", "-x", "--audio-format", "flac", "--audio-quality", "0"]
         elif target_audio_fmt == "m4a":
-            format_arg = ["-f", "ba/bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
+            format_arg = ["-f", "bestaudio[ext=m4a]/bestaudio/best", "-x", "--audio-format", "m4a", "--audio-quality", "0"]
         elif target_audio_fmt == "opus":
-            format_arg = ["-f", "ba/bestaudio/best", "-x", "--audio-format", "opus", "--audio-quality", "0"]
+            format_arg = ["-f", "bestaudio[ext=webm]/bestaudio/best", "-x", "--audio-format", "opus", "--audio-quality", "0"]
         else:
-            format_arg = ["-f", "ba/bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "0"]
+            format_arg = ["-f", "bestaudio/best", "-x", "--audio-format", "mp3", "--audio-quality", "0"]
     elif fmt in ("album", "photo", "image"):
         format_arg = []
     elif format_id and not height:
@@ -3253,6 +3716,8 @@ def download_with_ytdlp_direct(url, outdir, fmt="video", format_id=None, height=
             target_dir,
             "%(extractor_key,extractor|Media)s/%(channel,uploader,uploader_id|Media)s/%(title).60s_%(id)s.%(ext)s"
         )
+    if out_path:
+        out_tpl = out_path
 
     extra_dl_args = []
     host = _url_host(url)
@@ -3261,10 +3726,13 @@ def download_with_ytdlp_direct(url, outdir, fmt="video", format_id=None, height=
     # Stick to default .part handling here and recover explicitly below.
     if _host_in(host, ("youtube.com", "youtu.be")):
         extra_dl_args = []
-    elif not (".m3u8" in url or "manifest" in url or "/hls/" in url):
+    elif not _is_hls_url(url):
         extra_dl_args = ["--continue", "--concurrent-fragments", "4", "--http-chunk-size", "10M"]
     else:
-        extra_dl_args = ["--no-part"]
+        # Keep yt-dlp's default .part handling for HLS too. `--no-part` wrote
+        # the final .mp4 directly, so an interrupted run left a truncated file
+        # that looked complete to the library scanner.
+        extra_dl_args = []
 
     playlist_arg = ["--yes-playlist"] if is_playlist else ["--no-playlist"]
     range_arg = []
@@ -3281,9 +3749,16 @@ def download_with_ytdlp_direct(url, outdir, fmt="video", format_id=None, height=
             pass
     sub_arg = []
     if sub_langs and fmt == "video":
-        langs = re.sub(r"[^a-zA-Z,\-.*]", "", str(sub_langs)).strip(",")
+        langs = re.sub(r"[^A-Za-z0-9,_\-.]+", "", str(sub_langs)).strip(",")
         if langs:
-            sub_arg = ["--write-subs", "--sub-langs", langs, "--sub-format", "srt/best"]
+            # Automatic captions are advertised by the probe, so request them
+            # too and convert whatever yt-dlp downloads into real .srt files.
+            sub_arg = [
+                "--write-subs", "--write-auto-subs",
+                "--sub-langs", langs,
+                "--sub-format", "srt/best",
+                "--convert-subs", "srt",
+            ]
 
     if is_yt is None:
         _h = host
@@ -3314,7 +3789,7 @@ def download_with_ytdlp_direct(url, outdir, fmt="video", format_id=None, height=
             "--newline",
             "--progress-template", "download:%(progress._percent_str)s|%(progress._downloaded_bytes_str)s|%(progress._total_bytes_str)s|%(progress._total_bytes_estimate_str)s|%(progress._speed_str)s|%(info.title)s|%(progress._eta_str)s",
             "-o", out_tpl,
-        ] + extra_dl_args + recovery_args + js_arg + ffmpeg_arg + format_arg + active_cookies + [url]
+        ] + extra_dl_args + recovery_args + js_arg + ffmpeg_arg + hdr_args + format_arg + active_cookies + [url]
 
         t_proc_start = time.time()
         init_title = "Connecting to YouTube..." if is_yt else "Connecting to media stream..."
@@ -3475,9 +3950,10 @@ def _load_probe_cache():
 
 def _save_probe_cache(cache):
     try:
-        os.makedirs(CACHE_DIR, exist_ok=True)
+        os.makedirs(CACHE_DIR, mode=0o700, exist_ok=True)
         tmp = _probe_cache_path() + f".tmp.{os.getpid()}"
-        with open(tmp, "w") as f:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(cache, f)
         os.replace(tmp, _probe_cache_path())
         try:
@@ -3545,20 +4021,22 @@ def _cache_get_probe(url, ttl=PROBE_CACHE_TTL):
     res = entry.get("resolutions")
     if not isinstance(res, list) or not res:
         return None
+    # Strict cache policy: only the resolution/height list may be persisted.
+    # Thumbnail and subtitle fields are intentionally not read back from disk.
     return {
         "resolutions": res,
-        "thumbnail": entry.get("thumbnail") or "",
-        "subtitles": entry.get("subtitles") or [],
+        "thumbnail": "",
+        "subtitles": [],
     }
 
 def _cache_put_probe(url, resolutions, thumbnail="", subtitles=None):
     cache = _load_probe_cache()
     now = time.time()
+    # Do not persist thumbnail or subtitle metadata: both can carry signed or
+    # third-party URLs, and the cache is meant to hold only format heights.
     cache[url] = {
         "ts": now,
         "resolutions": resolutions,
-        "thumbnail": thumbnail or "",
-        "subtitles": list(subtitles or []),
     }
     def _entry_ts(value):
         if not isinstance(value, dict):
@@ -3580,7 +4058,8 @@ def _write_probe_result(data):
     try:
         os.makedirs(os.path.dirname(PROBE_FILE), exist_ok=True)
         tmp_file = f"{PROBE_FILE}.tmp.{os.getpid()}"
-        with open(tmp_file, "w") as f:
+        fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
             json.dump(data, f)
         os.replace(tmp_file, PROBE_FILE)
         try:
@@ -3651,18 +4130,22 @@ def probe_resolutions(url):
         res = subprocess.run(cmd_base + ["--cookies", COOKIES_PATH, url], env=env, capture_output=True, text=True, timeout=20)
 
     if res.returncode != 0 or not res.stdout.strip():
-        _write_probe_result({"status": "ready", "url": url, "resolutions": []})
-        return {"url": url, "resolutions": [], "thumbnail": "", "subtitles": []}
+        tail = [line.strip() for line in (res.stderr or "").splitlines() if line.strip()]
+        err = tail[-1][:240] if tail else "Resolution probe failed"
+        _write_probe_result({"status": "error", "url": url, "error": err, "resolutions": []})
+        return {"url": url, "error": err, "resolutions": [], "thumbnail": "", "subtitles": []}
 
     try:
         data = json.loads(res.stdout)
     except Exception:
-        _write_probe_result({"status": "ready", "url": url, "resolutions": []})
-        return {"url": url, "resolutions": [], "thumbnail": "", "subtitles": []}
+        err = "Could not parse the extractor response"
+        _write_probe_result({"status": "error", "url": url, "error": err, "resolutions": []})
+        return {"url": url, "error": err, "resolutions": [], "thumbnail": "", "subtitles": []}
 
     if not isinstance(data, dict):
-        _write_probe_result({"status": "ready", "url": url, "resolutions": []})
-        return {"url": url, "resolutions": [], "thumbnail": "", "subtitles": []}
+        err = "The extractor returned no metadata"
+        _write_probe_result({"status": "error", "url": url, "error": err, "resolutions": []})
+        return {"url": url, "error": err, "resolutions": [], "thumbnail": "", "subtitles": []}
 
     duration = data.get("duration") or 0
     formats = [f for f in (data.get("formats") or []) if isinstance(f, dict)]
@@ -3703,11 +4186,13 @@ def probe_resolutions(url):
                 vsize = int((br * 1024 / 8) * duration)
 
         if eff_h not in by_height or vsize > by_height[eff_h]["vsize"]:
-            by_height[eff_h] = {"height": eff_h, "vsize": vsize, "fps": fps}
+            by_height[eff_h] = {"height": eff_h, "vsize": vsize, "fps": fps,
+                                "format_id": str(f.get("format_id") or "")}
 
     if not by_height:
-        _write_probe_result({"status": "ready", "url": url, "resolutions": []})
-        return {"url": url, "resolutions": [], "thumbnail": thumbnail, "subtitles": sub_langs}
+        err = "No downloadable video formats were found"
+        _write_probe_result({"status": "error", "url": url, "error": err, "resolutions": []})
+        return {"url": url, "error": err, "resolutions": [], "thumbnail": thumbnail, "subtitles": sub_langs}
 
     labels = {
         4320: "8K Ultra HD",
@@ -3729,7 +4214,7 @@ def probe_resolutions(url):
         badge = "4K" if h >= 2160 else ("2K" if h >= 1440 else ("FHD" if h >= 1080 else ("HD" if h >= 720 else "SD")))
         results.append({
             "height": h,
-            "format_id": str(h),
+            "format_id": entry.get("format_id") or str(h),
             "label": lbl,
             "badge": badge,
             "ext": "mp4",
@@ -3885,7 +4370,7 @@ def main():
                                        sub_langs=sub_langs)
             return
 
-        if format_id or height or sub_langs:
+        if (format_id or height or sub_langs) and not _host_in(host, ("reddit.com", "redd.it")):
             download_with_ytdlp_direct(url, outdir, fmt=fmt, format_id=format_id, height=height, audio_format=target_audio_fmt, sub_langs=sub_langs)
             return
 
@@ -3994,7 +4479,13 @@ def main():
                         "mp4" if it.get("kind") == "video" else ("jpg" if it.get("kind") == "image" else ext))
                 else:
                     item_url = it
-                    item_ext = "mp4" if ".mp4" in str(item_url).lower() else ext
+                    low_item = str(item_url).lower()
+                    if any(f".{e}" in low_item for e in ("jpg", "jpeg", "png", "webp", "gif", "avif")):
+                        item_ext = _image_ext_from_url(item_url, ext)
+                    elif ".mp4" in low_item:
+                        item_ext = "mp4"
+                    else:
+                        item_ext = ext
 
                 if not item_url:
                     continue
@@ -4083,16 +4574,16 @@ def main():
                     finally:
                         remove_media_file(encode_path)
                 try:
-                    os.chmod(out_path, 0o644)
+                    os.chmod(out_path, _media_file_mode(out_path))
                 except Exception:
                     pass
                 scan_media_file(out_path)
                 save_source_sidecar(out_path, url)
                 update_status("completed", percent=100, title=title, file_path=out_path)
                 return
-            if info.get("kind") == "image" and ext == "mp4":
-                ext = "jpg"
-            if ext == "mp4" and any(e in str(info.get("url", "")).lower() for e in (".jpg", ".jpeg", ".png", ".webp")):
+            if info.get("kind") == "image":
+                ext = _image_ext_from_url(info.get("url"), "jpg" if ext == "mp4" else ext)
+            elif ext == "mp4" and any(e in str(info.get("url", "")).lower() for e in (".jpg", ".jpeg", ".png", ".webp")):
                 for e in (".jpg", ".jpeg", ".png", ".webp"):
                     if e in str(info.get("url", "")).lower():
                         ext = e.lstrip(".")

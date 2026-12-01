@@ -140,8 +140,15 @@ fi
 
 # 2. Fast Deploy Mode
 if [ "$DEPLOY" = "true" ]; then
+    for f in runtime/bin/python3 runtime/bin/ffmpeg runtime/bin/ffmpeg.bin \
+             runtime/bin/ffprobe runtime/bin/ffprobe.bin runtime/lib/python314.zip \
+             runtime/lib/libpython3.14.so runtime/lib/libssl.so.3 \
+             runtime/lib/cacert.pem runtime/lib/python3.14/sitecustomize.py; do
+        [ -s "$f" ] || { echo "error: missing $f; run python3 scripts/bundle_runtime.py" >&2; exit 1; }
+    done
     echo "-> deploying to /data/adb/modules/hyperdl..."
     su -c "
+        set -e
         TARGET=\"/data/adb/modules/hyperdl\"
         kill_pid_file() {
             _pf=\"\$1\"
@@ -170,10 +177,15 @@ if [ "$DEPLOY" = "true" ]; then
 
         chmod 755 \"\$TARGET/bin/\"* \"\$TARGET/service.sh\" \"\$TARGET/uninstall.sh\"
         chmod 644 \"\$TARGET/module.prop\" \"\$TARGET/webroot/index.html\"
-        chmod 0777 /storage/emulated/0/Download/HyperDL 2>/dev/null || true
+        chmod 0755 /storage/emulated/0/Download/HyperDL 2>/dev/null || true
         chmod 700 /data/adb/hyperdl 2>/dev/null || true
         [ -f /data/adb/hyperdl/cookies.txt ] && chmod 600 /data/adb/hyperdl/cookies.txt 2>/dev/null || true
         chcon -R u:object_r:system_file:s0 \"\$TARGET\" 2>/dev/null || true
+
+        for f in module.prop bin/libhyperdl.so bin/hyperdl.bundle \
+                 runtime/bin/python3 runtime/lib/python314.zip webroot/index.html; do
+            [ -s \"\$TARGET/\$f\" ] || { echo \"error: deploy missing \$f\" >&2; exit 1; }
+        done
 
         for mgr_bin in /data/adb/ap/bin /data/adb/ksu/bin /data/adb/modules/bin; do
             if [ -d \"\$mgr_bin\" ]; then

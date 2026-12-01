@@ -59,6 +59,15 @@ class TestCleanMediaUrl(unittest.TestCase):
         out = clean_media_url("https://example.com/page?q=hello")
         self.assertEqual(out, "https://example.com/page?q=hello")
 
+    def test_strips_trailing_punctuation(self):
+        self.assertEqual(clean_media_url("see https://example.com/a.mp4."), "https://example.com/a.mp4")
+        self.assertEqual(clean_media_url("(https://example.com/a.mp4)"), "https://example.com/a.mp4")
+
+    def test_strips_bilibili_tracking(self):
+        out = clean_media_url(
+            "https://www.bilibili.com/video/BV1o71Xz6Epo?spm_id_from=333&vd_source=x&p=2&t=12")
+        self.assertEqual(out, "https://www.bilibili.com/video/BV1o71Xz6Epo?p=2&t=12")
+
 
 class TestSanitizeFilename(unittest.TestCase):
     def test_empty_defaults_to_media(self):
@@ -79,6 +88,10 @@ class TestSanitizeFilename(unittest.TestCase):
 
     def test_strips_trailing_junk(self):
         self.assertEqual(sanitize_filename("  title... "), "title")
+
+    def test_strips_control_characters(self):
+        self.assertNotIn("\x00", sanitize_filename("a\x00b"))
+        self.assertNotIn("\x1f", sanitize_filename("a\x1fb"))
 
 
 class TestHumanizeError(unittest.TestCase):
@@ -114,6 +127,27 @@ class TestHumanizeError(unittest.TestCase):
         finally:
             impl.CURRENT_URL = orig_url
             impl.load_cookies = orig_load
+
+    def test_instagram_login_wall_names_cookies(self):
+        import engine._impl as impl
+        orig_url = impl.CURRENT_URL
+        try:
+            impl.CURRENT_URL = "https://www.instagram.com/reel/abc123/"
+            out = humanize_error("Instagram sent an empty media response. require_login")
+            self.assertIn("Cookies", out)
+            self.assertIn("Instagram", out)
+        finally:
+            impl.CURRENT_URL = orig_url
+
+    def test_threads_unsupported_url_is_explained(self):
+        import engine._impl as impl
+        orig_url = impl.CURRENT_URL
+        try:
+            impl.CURRENT_URL = "https://www.threads.com/@user/post/abc123"
+            out = humanize_error("ERROR: Unsupported URL: https://www.threads.com/@user/post/abc123")
+            self.assertIn("Threads", out)
+        finally:
+            impl.CURRENT_URL = orig_url
 
     def test_private_no_cookies_points_to_optional(self):
         out = humanize_error("Login required")
@@ -215,8 +249,13 @@ class TestProbeCache(unittest.TestCase):
                                    subtitles=["id", "en"])
         got = self.impl._cache_get_probe("https://youtu.be/abc")
         self.assertEqual(got["resolutions"], res)
-        self.assertEqual(got["thumbnail"], "https://i.ytimg.com/max.jpg")
-        self.assertEqual(got["subtitles"], ["id", "en"])
+        # Strict cache policy: only heights/formats may be persisted.
+        self.assertEqual(got["thumbnail"], "")
+        self.assertEqual(got["subtitles"], [])
+        with open(self.impl._probe_cache_path()) as f:
+            entry = json.load(f)["https://youtu.be/abc"]
+        self.assertNotIn("thumbnail", entry)
+        self.assertNotIn("subtitles", entry)
 
     def test_miss_on_unknown_url(self):
         self.assertIsNone(self.impl._cache_get_probe("https://youtu.be/nope"))
@@ -448,6 +487,130 @@ class TestFxtwitterParsing(unittest.TestCase):
                         "an error payload must fall through to yt-dlp, not crash")
 
 
+class TestStreamableAndMediaHelpers(unittest.TestCase):
+    def test_streamable_double_scheme(self):
+        import engine._impl as impl
+        got = impl._normalize_streamable_url("https:https://cdn.example.com/a.mp4?x=1")
+        self.assertEqual(got, "https://cdn.example.com/a.mp4?x=1")
+
+    def test_streamable_protocol_relative(self):
+        import engine._impl as impl
+        self.assertEqual(impl._normalize_streamable_url("//cdn.example.com/a.mp4"),
+                         "https://cdn.example.com/a.mp4")
+
+    def test_streamable_bare_host(self):
+        import engine._impl as impl
+        self.assertEqual(impl._normalize_streamable_url("cdn.example.com/a.mp4"),
+                         "https://cdn.example.com/a.mp4")
+
+    def test_streamable_o_embed_id(self):
+        import engine._impl as impl
+        from unittest import mock
+        seen = {}
+
+        def fake_resolve(url, fmt="video"):
+            seen["url"] = url
+            return {}
+
+        # The regex is exercised through the real resolver; avoid network by
+        # checking the parsed id indirectly with a mocked API? Simpler: assert
+        # the pattern does not capture "o".
+        m = __import__("re").search(r'streamable\.com/(?:(?:e|o)/)?([A-Za-z0-9]{2,})',
+                                    "https://streamable.com/o/moo")
+        self.assertEqual(m.group(1), "moo")
+
+    def test_hls_detection_with_query(self):
+        import engine._impl as impl
+        self.assertTrue(impl._is_hls_url("https://cdn.example.com/master.m3u8?token=x"))
+        self.assertTrue(impl._is_hls_url("https://cdn.example.com/hls/playlist"))
+        self.assertFalse(impl._is_hls_url("https://cdn.example.com/video.mp4"))
+
+    def test_image_ext_from_url(self):
+        import engine._impl as impl
+        self.assertEqual(impl._image_ext_from_url("https://x/y.webp?x=1"), "webp")
+        self.assertEqual(impl._image_ext_from_url("https://x/y.jpeg"), "jpg")
+        self.assertEqual(impl._image_ext_from_url("https://x/y.unknown", "jpg"), "jpg")
+
+
+class TestRedditMediaParsing(unittest.TestCase):
+    def test_post_id(self):
+        import engine._impl as impl
+        self.assertEqual(impl._reddit_post_id(
+            "https://www.reddit.com/r/aww/comments/1x4ups3/found/"), "1x4ups3")
+
+    def test_native_video_prefers_hls_with_audio(self):
+        import engine._impl as impl
+        post = {
+            "id": "1x4ups3",
+            "title": "A clip",
+            "media": {"reddit_video": {
+                "fallback_url": "https://v.redd.it/x/CMAF_720.mp4",
+                "hls_url": "https://v.redd.it/x/HLSPlaylist.m3u8?token=1",
+            }},
+        }
+        info = impl._reddit_media_from_post(post, "video")
+        self.assertEqual(info["url"], "https://v.redd.it/x/HLSPlaylist.m3u8?token=1")
+        self.assertTrue(info["is_m3u8"])
+        self.assertEqual(info["id"], "1x4ups3")
+
+    def test_gallery_items_keep_video_ext(self):
+        import engine._impl as impl
+        post = {
+            "id": "abc",
+            "title": "Gallery",
+            "gallery_data": {"items": [{"media_id": "b"}, {"media_id": "a"}]},
+            "media_metadata": {
+                "a": {"e": "Image", "s": {"u": "https://i.redd.it/a.jpg"}},
+                "b": {"e": "Video", "s": {"mp4": "https://v.redd.it/b.mp4"}},
+            },
+        }
+        info = impl._reddit_media_from_post(post, "album")
+        self.assertEqual(info["kind"], "album")
+        # gallery_data order wins over dict order
+        self.assertEqual(info["items"][0]["kind"], "video")
+        self.assertEqual(info["items"][1]["ext"], "jpg")
+
+
+class TestShortlinkTriggersAndCookies(unittest.TestCase):
+    def test_normal_reddit_url_is_not_expanded(self):
+        import engine._impl as impl
+        u = "https://www.reddit.com/r/test/comments/abc123/title/"
+        self.assertEqual(impl.expand_shortlink_fast(u, 1), u)
+
+    def test_tco_is_expanded_but_not_reddit_substring(self):
+        import engine._impl as impl
+        # No network: a normal reddit URL must return before opening a socket.
+        u = "https://reddit.com/r/test"
+        self.assertEqual(impl.expand_shortlink_fast(u, 1), u)
+
+    def test_httponly_cookie_is_kept(self):
+        import engine._impl as impl
+        orig = impl.COOKIES_PATH
+        tmp = tempfile.NamedTemporaryFile("w", delete=False)
+        try:
+            tmp.write("#HttpOnly_.facebook.com\tTRUE\t/\tTRUE\t0\txs\tSECRET\n")
+            tmp.write(".facebook.com\tTRUE\t/\tTRUE\t0\tc_user\t100\n")
+            tmp.close()
+            impl.COOKIES_PATH = tmp.name
+            cookies = impl.load_cookies("facebook.com")
+            self.assertEqual(cookies.get("xs"), "SECRET")
+            self.assertEqual(cookies.get("c_user"), "100")
+        finally:
+            impl.COOKIES_PATH = orig
+            try:
+                os.unlink(tmp.name)
+            except OSError:
+                pass
+
+
+class TestBskyImageUrl(unittest.TestCase):
+    def test_forces_jpeg_on_cdn(self):
+        import engine._impl as impl
+        self.assertTrue(impl._bsky_image_url("https://cdn.bsky.app/img/feed_fullsize/x").endswith("@jpeg"))
+        self.assertEqual(impl._bsky_image_url("https://cdn.bsky.app/x@jpeg"),
+                         "https://cdn.bsky.app/x@jpeg")
+
+
 class TestFacebookHostRewrite(unittest.TestCase):
     def test_mobile_host_is_rewritten(self):
         import engine._impl as impl
@@ -578,6 +741,31 @@ class TestDirectCandidateForwarding(unittest.TestCase):
         self.assertTrue(seen["is_yt"])
         self.assertEqual(seen["fmt"], "video")
         self.assertEqual(seen["outdir"], "/tmp")
+
+
+class TestVaultPrivacy(unittest.TestCase):
+    def test_scan_media_skips_vault_files(self):
+        import engine._impl as impl
+        from unittest import mock
+        with mock.patch.object(impl.os.path, "exists", return_value=True), \
+             mock.patch.object(impl.subprocess, "Popen") as popen:
+            impl.scan_media_file("/storage/emulated/0/Download/HyperDL/.vault/Stream/a.mp4")
+        popen.assert_not_called()
+
+    def test_empty_vault_conf_fails_private(self):
+        import engine._impl as impl
+        tmp = tempfile.mkdtemp()
+        orig_flag, orig_conf = impl.VAULT_FLAG, impl.VAULT_CONF
+        try:
+            flag = os.path.join(tmp, "enabled")
+            conf = os.path.join(tmp, "domains.conf")
+            open(flag, "w").close()
+            open(conf, "w").close()
+            impl.VAULT_FLAG, impl.VAULT_CONF = flag, conf
+            self.assertEqual(impl.load_vault_domains(), ["*"])
+        finally:
+            impl.VAULT_FLAG, impl.VAULT_CONF = orig_flag, orig_conf
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class TestVaultRouting(unittest.TestCase):

@@ -32,9 +32,9 @@ done
 # for a writable location before giving up.
 if ! mkdir -p /storage/emulated/0/Download/HyperDL 2>/dev/null || [ ! -w /storage/emulated/0/Download/HyperDL ]; then
     mkdir -p /data/media/0/Download/HyperDL 2>/dev/null || true
-    chmod 0777 /data/media/0/Download/HyperDL 2>/dev/null || true
+    chmod 0755 /data/media/0/Download/HyperDL 2>/dev/null || true
 else
-    chmod 0777 /storage/emulated/0/Download/HyperDL 2>/dev/null || true
+    chmod 0755 /storage/emulated/0/Download/HyperDL 2>/dev/null || true
 fi
 
 # CONF_DIR holds the cookie session, so it stays owner-only.
@@ -59,7 +59,7 @@ fi
 # Keep the gallery-hidden marker in place on whichever storage we resolved.
 for od in /storage/emulated/0/Download/HyperDL /data/media/0/Download/HyperDL; do
     if [ -d "$od/.vault" ]; then
-        chmod 0755 "$od/.vault" 2>/dev/null || true
+        chmod 0700 "$od/.vault" 2>/dev/null || true
         touch "$od/.vault/.nomedia" 2>/dev/null || true
         chmod 0644 "$od/.vault/.nomedia" 2>/dev/null || true
     fi

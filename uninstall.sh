@@ -28,4 +28,9 @@ rm -f /data/local/tmp/hyperdl* 2>/dev/null || true
 # including the resolution cache, goes.
 rm -rf /data/adb/hyperdl 2>/dev/null || true
 
+# Remove the manager command shims so no dangling `hyperdl` command remains.
+for d in /data/adb/ap/bin /data/adb/ksu/bin /data/adb/modules/bin; do
+    rm -f "$d/hyperdl" 2>/dev/null || true
+done
+
 exit 0
