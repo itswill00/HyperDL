@@ -1,16 +1,22 @@
 <h1 align="center">HyperDL</h1>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/License-GPL_v3-black.svg" alt="License">
-  <img src="https://img.shields.io/badge/Root-KernelSU%20%7C%20APatch%20%7C%20Magisk-black.svg" alt="Root">
-  <img src="https://img.shields.io/badge/Architecture-ARM64-black.svg" alt="Architecture">
-  <img src="https://img.shields.io/badge/UI-Material_3_Monochrome-black.svg" alt="UI">
-  <img src="https://img.shields.io/badge/Release-v1.3.58-black.svg" alt="Release">
+  <i>On-device media downloader for rooted Android.</i><br>
+  <i>No cloud · no accounts · no Termux needed at runtime.</i>
 </p>
 
 <p align="center">
-  <i>On-device media downloader for rooted Android. No cloud, no accounts, no Termux needed at runtime.</i><br>
-  <i>Maintained by @noticesa</i>
+  <a href="https://github.com/itswill00/HyperDL/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v1.3.58-black.svg"></a>
+  <a href="#requirements"><img alt="Root" src="https://img.shields.io/badge/Root-KernelSU%20%7C%20APatch%20%7C%20Magisk-black.svg"></a>
+  <a href="#architecture"><img alt="Architecture" src="https://img.shields.io/badge/Architecture-ARM64-black.svg"></a>
+  <a href="#features"><img alt="UI" src="https://img.shields.io/badge/UI-Material%203%20Monochrome-black.svg"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/License-GPLv3-black.svg"></a>
+</p>
+
+<p align="center">
+  <a href="https://t.me/noticesa"><img alt="Telegram" src="https://img.shields.io/badge/Telegram-@noticesa-black.svg"></a>
+  <a href="https://sociabuzz.com/noticesa/tribe"><img alt="Support" src="https://img.shields.io/badge/Support-SociaBuzz-black.svg"></a>
+  <a href="https://github.com/itswill00/HyperDL"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-itswill00%2FHyperDL-black.svg"></a>
 </p>
 
 ---
@@ -509,6 +515,6 @@ The console tab also has a HyperDL update row: it shows the latest version with 
 
 ## License
 
-This project is licensed under the [GNU General Public License v3.0](LICENSE).
+Released under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0`).
 
-Developed and maintained by [@noticesa](https://t.me/noticesa).
+Copyright (C) 2026 [@itswill00](https://github.com/itswill00) · maintained by [@noticesa](https://t.me/noticesa).
