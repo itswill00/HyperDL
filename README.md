@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/itswill00/HyperDL/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v1.3.58-black.svg"></a>
+  <a href="https://github.com/itswill00/HyperDL/releases"><img alt="Release" src="https://img.shields.io/badge/Release-v1.3.59-black.svg"></a>
   <a href="#requirements"><img alt="Root" src="https://img.shields.io/badge/Root-KernelSU%20%7C%20APatch%20%7C%20Magisk-black.svg"></a>
   <a href="#architecture"><img alt="Architecture" src="https://img.shields.io/badge/Architecture-ARM64-black.svg"></a>
   <a href="#features"><img alt="UI" src="https://img.shields.io/badge/UI-Material%203%20Monochrome-black.svg"></a>
@@ -79,7 +79,7 @@
 
 ### Method 1: Flash the release zip (recommended)
 
-1. Download `HyperDL-v1.3.58.zip` from the [Releases page](https://github.com/itswill00/HyperDL/releases).
+1. Download `HyperDL-v1.3.59.zip` from the [Releases page](https://github.com/itswill00/HyperDL/releases).
 2. Open your root manager (**KernelSU**, **APatch**, or **Magisk**).
 3. Go to **Modules** > **Install from storage** and pick the zip.
 4. Open the module WebUI from your root manager — no reboot needed.
@@ -400,7 +400,7 @@ changes nothing.
 
 Packaging outputs a single Full Zip to internal `releases/`:
 
-- `HyperDL-v1.3.58.zip` — canonical release package with the full embedded runtime.
+- `HyperDL-v1.3.59.zip` — canonical release package with the full embedded runtime.
 
 > [!IMPORTANT]
 > Every release is a **Full Zip**. There is no OTA/delta mechanism — never create or expect `HyperDL-OTA-*.zip` files.

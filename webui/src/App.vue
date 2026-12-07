@@ -13,7 +13,7 @@
         </span>
         <div v-else style="display: flex; align-items: center; gap: 6px;">
           <span class="badge-pill active" @click="onVersionClick" style="cursor: pointer; user-select: none;">
-            {{ sysInfo.version || 'v1.3.58' }}
+            {{ sysInfo.version || 'v1.3.59' }}
             <Icons v-if="isVaultActive" name="lock" :size="11" style="margin-left: 4px; color: #a1a1aa;" />
           </span>
         </div>
@@ -999,7 +999,7 @@
             </div>
             <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">Module version</span>
-              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.58' }}</span>
+              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.59' }}</span>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">HyperDL update</span>
@@ -1258,9 +1258,9 @@
     <transition name="toast-fade">
       <div v-if="toast.show" class="toast-pill" :class="toast.type">
         <Icons
-          :name="toast.type === 'error' ? 'close' : (toast.type === 'success' ? 'check' : 'info')"
+          :name="toast.type === 'error' ? 'close' : (toast.type === 'success' ? 'check' : (toast.type === 'warning' ? 'alert-triangle' : 'info'))"
           :size="14"
-          :style="toast.type === 'error' ? 'color: var(--error);' : (toast.type === 'success' ? 'color: var(--success);' : 'color: var(--primary);')"
+          :style="toast.type === 'error' ? 'color: var(--error);' : (toast.type === 'success' ? 'color: var(--success);' : (toast.type === 'warning' ? 'color: #ffb74d;' : 'color: var(--primary);'))"
         />
         <span>{{ toast.message }}</span>
       </div>

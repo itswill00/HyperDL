@@ -94,6 +94,11 @@ summary:focus-visible,
   outline-offset: 2px;
 }
 
+/* WCAG 2.2: a focused control must not be hidden behind the sticky header. */
+a, button, input, select, textarea, summary, [tabindex], .clickable {
+  scroll-margin-top: 80px;
+}
+
 /* Respect the system motion preference: keep state changes instant. */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -140,6 +145,7 @@ html, body, #app {
   background: var(--bg);
   padding: calc(8px + var(--window-inset-top, 0px)) 16px 8px 16px;
   border-bottom: 1px solid var(--surface-container-high);
+  box-shadow: var(--shadow-1);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -535,7 +541,7 @@ html, body, #app {
   font-weight: 500;
   padding: 8px 16px;
   border-radius: 20px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-3);
   z-index: 99;
   display: flex;
   align-items: center;
@@ -550,6 +556,10 @@ html, body, #app {
 
 .toast-pill.success {
   border-color: rgba(163, 217, 165, 0.4);
+}
+
+.toast-pill.warning {
+  border-color: rgba(255, 183, 77, 0.45);
 }
 
 /* Pointer-only affordances: touch devices never get a stuck hover state. */

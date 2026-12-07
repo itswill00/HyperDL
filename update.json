@@ -1,7 +1,7 @@
 {
-  "version": "v1.3.58",
-  "versionCode": 13580,
-  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.58/HyperDL-v1.3.58.zip",
+  "version": "v1.3.59",
+  "versionCode": 13590,
+  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.59/HyperDL-v1.3.59.zip",
   "changelog": "https://raw.githubusercontent.com/itswill00/HyperDL/main/README.md",
-  "notes": "Turns the download notification into a readable, icon-driven status card and shortens the wait between starting a download and the first byte with a shared yt-dlp cache, cross-process DNS caching, and DNS prewarming."
+  "notes": "Polishes the WebUI with visible keyboard focus rings, reduced-motion support, a real library empty state, and consistent elevation, plus assorted accessibility fixes."
 }
