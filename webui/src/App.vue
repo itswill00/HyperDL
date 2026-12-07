@@ -681,8 +681,12 @@
           </button>
         </div>
 
-        <div v-else class="md3-card soft-fade-in" style="text-align: center; padding: 24px 16px; opacity: 0.6;">
-          <Icons name="folder" :size="28" style="color: var(--on-surface-variant); margin-bottom: 8px;" />
+        <div v-else class="empty-state soft-fade-in">
+          <div class="empty-state-icon">
+            <Icons name="folder" :size="26" />
+          </div>
+          <div class="empty-state-title">Nothing downloaded yet</div>
+          <div class="empty-state-text">Paste a link above and it will show up here.</div>
         </div>
 
         <div class="section-title" style="margin-top: 24px;">Automation & Settings</div>

@@ -8,6 +8,10 @@
     stroke-width="2"
     stroke-linecap="round"
     stroke-linejoin="round"
+    :role="label ? 'img' : 'presentation'"
+    :aria-hidden="label ? undefined : 'true'"
+    :aria-label="label || undefined"
+    focusable="false"
     style="flex-shrink: 0;"
   >
     <g v-if="name === 'download'">
@@ -226,6 +230,9 @@
 <script setup>
 defineProps({
   name: { type: String, required: true },
-  size: { type: [Number, String], default: 18 }
+  size: { type: [Number, String], default: 18 },
+  /* Set only when the icon is the sole content of a control or conveys meaning
+     on its own; otherwise it is treated as decorative and hidden from AT. */
+  label: { type: String, default: '' }
 })
 </script>
