@@ -932,5 +932,86 @@ class TestDownloadFileScheme(unittest.TestCase):
                                   os.path.join(tmp, "x.mp4"))
 
 
+class TestNotificationHelpers(unittest.TestCase):
+    def test_has_filters_placeholders(self):
+        from engine._impl import _notif_has
+        for value in ("", None, "N/A", "NA", "None", "null", "?", "Unknown"):
+            self.assertFalse(_notif_has(value))
+        for value in ("42%", "9.8 MB/s", "00:12", "27.4 MB"):
+            self.assertTrue(_notif_has(value))
+
+    def test_progress_text_full(self):
+        from engine._impl import _notif_progress_text
+        text = _notif_progress_text(42, "27.4 MB", "64.0 MB", "9.8 MB/s", "00:12")
+        self.assertEqual(text, "42% • 9.8 MB/s • ETA 00:12\n27.4 MB of 64.0 MB")
+
+    def test_progress_text_drops_placeholders(self):
+        from engine._impl import _notif_progress_text
+        text = _notif_progress_text(42, "27.4 MB", "N/A", "N/A", "Unknown")
+        self.assertEqual(text, "42%\n27.4 MB")
+
+    def test_progress_text_empty(self):
+        from engine._impl import _notif_progress_text
+        self.assertEqual(_notif_progress_text(0, "", "", "", ""), "Downloading media...")
+
+    def test_human_size(self):
+        from engine._impl import _human_size
+        self.assertEqual(_human_size(0), "0 B")
+        self.assertEqual(_human_size(1023), "1023 B")
+        self.assertEqual(_human_size(3044857), "2.9 MB")
+        self.assertEqual(_human_size(None), "")
+
+    def test_single_line(self):
+        from engine._impl import _notif_single_line
+        self.assertEqual(_notif_single_line("a\nb\t c"), "a b c")
+        out = _notif_single_line("x" * 100, limit=10)
+        self.assertEqual(len(out), 10)
+        self.assertTrue(out.endswith("..."))
+
+    def test_ytdlp_cache_args(self):
+        import engine._impl as impl
+        args = impl.ytdlp_cache_args()
+        self.assertEqual(args[0], "--cache-dir")
+        self.assertTrue(args[1].endswith("ytdlp"))
+
+    def test_post_uses_bigtext_and_icon(self):
+        import engine._impl as impl
+        captured = {}
+
+        class FakeThread:
+            def __init__(self, target=None, daemon=None):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+            def join(self, timeout=None):
+                pass
+
+        def fake_run(args, **kwargs):
+            captured["args"] = args
+
+        orig_thread = impl.threading.Thread
+        orig_run = impl.subprocess.run
+        orig_exists = impl.os.path.exists
+        try:
+            impl.threading.Thread = FakeThread
+            impl.subprocess.run = fake_run
+            impl.os.path.exists = lambda path: False
+            impl._last_notif_milestone = -1
+            impl.post_android_notification(
+                status="downloading", percent=50, speed="1.0 MB/s",
+                downloaded="5 MB", total="10 MB", title="Clip", eta="00:05",
+            )
+        finally:
+            impl.threading.Thread = orig_thread
+            impl.subprocess.run = orig_run
+            impl.os.path.exists = orig_exists
+        args = captured.get("args", [])
+        self.assertIn("bigtext", args)
+        self.assertIn("@android:drawable/stat_sys_download", args)
+        self.assertIn("hyperdl_task", args)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

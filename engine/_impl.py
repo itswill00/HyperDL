@@ -24,6 +24,11 @@ PID_FILE = "/data/local/tmp/hyperdl.pid"
 PROBE_FILE = "/data/local/tmp/hyperdl_probe.json"
 PROBE_PID = "/data/local/tmp/hyperdl_probe.pid"
 CACHE_DIR = "/data/adb/hyperdl/cache"
+# yt-dlp keeps its own cache (signatures, player scripts, extractor data) under
+# this dir so a resolution probe warms the download that follows it. Runs as
+# root leave HOME unset, so without an explicit dir yt-dlp caches nothing and
+# the same video is extracted twice.
+YTDLP_CACHE_DIR = os.path.join(CACHE_DIR, "ytdlp")
 # Stream URLs carry short-lived signatures, so a cached resolution list is only
 # useful for picking a format. The signed URL itself is always re-resolved at
 # download time, which is what keeps the HTTP 416 fix intact.
@@ -495,16 +500,81 @@ _last_notif_time = 0.0
 _last_notif_pct = -1
 _last_notif_milestone = -1
 
-def post_android_notification(status, percent=0, speed="", downloaded="", total="", title="", file_path="", error="", eta=""):
+# Framework status-bar icons, valid on every Android OEM we ship to.
+_NOTIF_ICON = {
+    "resolving": "@android:drawable/stat_sys_download",
+    "downloading": "@android:drawable/stat_sys_download",
+    "paused": "@android:drawable/stat_sys_download",
+    "completed": "@android:drawable/stat_sys_download_done",
+    "error": "@android:drawable/stat_notify_error",
+}
+
+# Placeholder values yt-dlp writes into the status payload when a field is
+# unknown; they must never reach the notification body.
+_NOTIF_EMPTY = ("", "N/A", "NA", "None", "null", "?", "Unknown")
+
+
+def _notif_has(value):
+    return bool(value) and str(value) not in _NOTIF_EMPTY
+
+
+def _notif_single_line(text, limit=70):
+    """Collapse a value to one trimmed line safe for a notification title."""
+    text = (text or "").replace("\r", " ").replace("\n", " ").strip()
+    text = re.sub(r'\s+', ' ', text)
+    if len(text) > limit:
+        text = text[:limit - 3] + "..."
+    return text
+
+
+def _human_size(num):
+    """Render a byte count as a short human-readable string."""
+    try:
+        value = float(num)
+    except (TypeError, ValueError):
+        return ""
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return ""
+
+
+def _notif_progress_text(percent, downloaded, total, speed, eta):
+    """Build the two-line BigText body for an in-progress download.
+
+    The first line always carries the live numbers (percent, speed, ETA) so the
+    collapsed notification stays useful, while the expanded BigText shows the
+    transferred size on a second line instead of clipping it away.
     """
-    Post real-time download status to the Android system notification bar using /system/bin/cmd notification.
-    Runs as UID 2000 (com.android.shell) so Android NotificationManager enqueues it cleanly.
-    Single-line title and single-line body ensures zero literal escape sequences ('\n') on any Android OEM.
-    NOTE: `cmd notification post` has no silent/only-alert-once flag, so every post replays
-    the notification sound. To avoid sound spam, `downloading` progress is only posted at
-    coarse milestones (25/50/75%) unless /data/adb/hyperdl/verbose_notifications exists
-    (verbose = per-tick posts like before). State changes (resolving/completed/error/paused)
-    still alert normally. Live per-tick progress stays in WebUI.
+    first = []
+    if percent and percent > 0:
+        first.append(f"{int(percent)}%")
+    if _notif_has(speed):
+        first.append(str(speed))
+    if _notif_has(eta):
+        first.append(f"ETA {eta}")
+
+    second = []
+    if _notif_has(downloaded):
+        second.append(f"{downloaded} of {total}" if _notif_has(total) else str(downloaded))
+
+    lines = [" • ".join(first)] if first else []
+    if second:
+        lines.append(" • ".join(second))
+    return "\n".join(lines) if lines else "Downloading media..."
+
+
+def post_android_notification(status, percent=0, speed="", downloaded="", total="", title="", file_path="", error="", eta="", tag="hyperdl_task"):
+    """Post a download update to the Android notification shade.
+
+    Runs as UID 2000 (com.android.shell) so NotificationManager enqueues it
+    cleanly. `cmd notification post` has no silent/ongoing/progress flags, so
+    progress is only pushed at coarse milestones (25/50/75%) unless
+    /data/adb/hyperdl/verbose_notifications exists; state changes
+    (resolving/completed/error/paused) always post. Every body uses the BigText
+    style, so percent, speed, size, and ETA stay readable when expanded. Live
+    per-tick progress still lives in the WebUI.
     """
     global _last_notif_time, _last_notif_pct, _last_notif_milestone
 
@@ -512,11 +582,7 @@ def post_android_notification(status, percent=0, speed="", downloaded="", total=
         return
 
     now = time.time()
-    clean_title = (title or "Media").strip()
-    clean_title = clean_title.replace("\r", " ").replace("\n", " ").strip()
-    clean_title = re.sub(r'\s+', ' ', clean_title)
-    if len(clean_title) > 65:
-        clean_title = clean_title[:62] + "..."
+    clean_title = _notif_single_line(title or "Media")
 
     try:
         vault_mode = bool(_is_inside_vault(file_path)) or url_is_vault(CURRENT_URL)
@@ -530,6 +596,7 @@ def post_android_notification(status, percent=0, speed="", downloaded="", total=
         error = ""
         clean_title = "HyperDL"
 
+    icon = _NOTIF_ICON.get(status, "@android:drawable/stat_sys_download")
     notif_title = "HyperDL"
     notif_text = ""
 
@@ -537,7 +604,6 @@ def post_android_notification(status, percent=0, speed="", downloaded="", total=
         if now - _last_notif_time < 3.0:
             return
         _last_notif_milestone = -1
-        notif_title = "HyperDL"
         notif_text = f"Connecting to source • {clean_title}" if clean_title != "Media" else "Connecting to media source..."
     elif status == "downloading":
         if os.path.exists("/data/adb/hyperdl/verbose_notifications"):
@@ -554,40 +620,30 @@ def post_android_notification(status, percent=0, speed="", downloaded="", total=
             if not is_stage:
                 _last_notif_milestone = milestone
 
-        notif_title = clean_title if clean_title != "Media" else "HyperDL • Downloading"
-        
-        details = []
-        if percent > 0:
-            details.append(f"{percent}%")
-        if downloaded and downloaded not in ("N/A", "NA", "None", ""):
-            if total and total not in ("N/A", "NA", "None", "?", ""):
-                details.append(f"{downloaded} / {total}")
-            else:
-                details.append(downloaded)
-        if speed and speed not in ("N/A", "NA", "None", ""):
-            details.append(speed)
-        if eta and eta not in ("N/A", "NA", "None", "null", "Unknown", ""):
-            details.append(f"ETA {eta}")
-
-        notif_text = " • ".join(details) if details else "Downloading media..."
+        # Platform scrapers prefix some states with "Downloading: "; the
+        # notification already conveys that, so drop the redundant prefix.
+        display_title = clean_title
+        if display_title.lower().startswith("downloading:"):
+            display_title = display_title.split(":", 1)[1].strip() or "HyperDL"
+        notif_title = display_title if clean_title != "Media" else "HyperDL • Downloading"
+        notif_text = _notif_progress_text(percent, downloaded, total, speed, eta)
         _last_notif_pct = percent
     elif status == "completed":
-        fname = os.path.basename(file_path) if file_path else clean_title
-        fname = fname.replace("\r", " ").replace("\n", " ").strip()
-        fname = re.sub(r'\s+', ' ', fname)
-        if len(fname) > 65:
-            fname = fname[:62] + "..."
-        notif_title = fname
-        notif_text = "Download complete" if vault_mode else "Download complete • Saved to /Download/HyperDL"
+        notif_title = _notif_single_line(os.path.basename(file_path) if file_path else clean_title) or "HyperDL"
+        if vault_mode:
+            notif_text = "Download complete"
+        else:
+            try:
+                size = _human_size(os.path.getsize(file_path))
+            except Exception:
+                size = ""
+            notif_text = "Saved to Download/HyperDL" + (f" • {size}" if size else "")
     elif status == "error":
         notif_title = "HyperDL • Download failed"
-        err_msg = humanize_error(error) if error else "An unexpected error occurred"
-        err_msg = err_msg.replace("\r", " ").replace("\n", " ").strip()
-        err_msg = re.sub(r'\s+', ' ', err_msg)
-        notif_text = err_msg
+        notif_text = _notif_single_line(humanize_error(error) if error else "An unexpected error occurred", limit=180)
     elif status == "paused":
         notif_title = "HyperDL • Download paused"
-        notif_text = f"{clean_title} ({percent}% ready)" if clean_title != "Media" else f"Download paused ({percent}% ready)"
+        notif_text = f"{clean_title} • {percent}% ready" if clean_title != "Media" else f"Download paused • {percent}% ready"
     else:
         return
 
@@ -597,7 +653,9 @@ def post_android_notification(status, percent=0, speed="", downloaded="", total=
         cmd = [
             "/system/bin/cmd", "notification", "post",
             "-t", notif_title,
-            "hyperdl_task",
+            "-i", icon,
+            "-S", "bigtext",
+            tag,
             notif_text
         ]
 
@@ -1758,6 +1816,9 @@ def resolve_instagram(url, fmt="video"):
             "quiet": True,
             "no_warnings": True,
             "extract_flat": False,
+            # Share yt-dlp's cache so repeated Instagram extractions reuse the
+            # signature/player work instead of starting cold every time.
+            "cachedir": YTDLP_CACHE_DIR,
             # Single-photo posts have zero formats; let the extractor return
             # metadata/thumbnails instead of raising "There is no video".
             "ignore_no_formats_error": True,
@@ -3094,6 +3155,22 @@ def ytdlp_tls_args():
         return []
     return ["--no-check-certificates"]
 
+def ytdlp_cache_args():
+    """Point yt-dlp at a persistent cache directory.
+
+    Running as root leaves HOME unset, so yt-dlp otherwise keeps no filesystem
+    cache. A shared, module-owned cache lets the resolution probe warm the
+    signature/player work that the following download would repeat, which is
+    most of the gap between "resolve" and the first byte for YouTube and other
+    yt-dlp sources.
+    """
+    try:
+        os.makedirs(YTDLP_CACHE_DIR, mode=0o700, exist_ok=True)
+    except Exception:
+        # Let yt-dlp create it itself; a non-writable path only costs the cache.
+        pass
+    return ["--cache-dir", YTDLP_CACHE_DIR]
+
 def get_ffmpeg_env():
     env = dict(os.environ)
     rd = _resolve_runtime_dir()
@@ -3781,7 +3858,7 @@ def download_with_ytdlp_direct(url, outdir, fmt="video", format_id=None, height=
             py_bin,
             ytdlp_bin,
             "--no-warnings",
-        ] + tls_args + playlist_arg + range_arg + sub_arg + [
+        ] + tls_args + ytdlp_cache_args() + playlist_arg + range_arg + sub_arg + [
             "--no-mtime",
             "--buffer-size", "256k",
             "--extractor-retries", "3",
@@ -4120,7 +4197,7 @@ def probe_resolutions(url):
         "-J", "--no-warnings",
         "--no-playlist", "--skip-download", "--socket-timeout", "10",
         "--extractor-retries", "1",
-    ] + ytdlp_tls_args() + js_arg
+    ] + ytdlp_tls_args() + ytdlp_cache_args() + js_arg
 
     env = get_runtime_env()
 
@@ -4266,6 +4343,10 @@ def main():
     subparsers.add_parser("check_ytdlp")
     subparsers.add_parser("update_ytdlp")
     subparsers.add_parser("check_update")
+    subparsers.add_parser("notify_test")
+
+    warm_parser = subparsers.add_parser("warm")
+    warm_parser.add_argument("url")
 
     args, _ = parser.parse_known_args()
 
@@ -4307,6 +4388,36 @@ def main():
         except Exception as e:
             print(json.dumps({"error": humanize_error(e)}), flush=True)
             sys.exit(1)
+        return
+
+    if args.action == "notify_test":
+        try:
+            post_android_notification(
+                status="downloading", percent=42, speed="9.8 MB/s",
+                downloaded="27.4 MB", total="64.0 MB",
+                title="Sample clip.mp4", eta="00:12",
+                tag="hyperdl_preview",
+            )
+            # Keep the process alive so the detached notification thread can
+            # finish; otherwise a short-lived preview exits before it posts.
+            time.sleep(1.0)
+        except Exception:
+            pass
+        print(json.dumps({"success": True}), flush=True)
+        return
+
+    if args.action == "warm":
+        # Pre-resolve the link's host when it is pasted so the resolver that
+        # follows gets a warm DNS/DoH answer instead of stalling on the first
+        # connection. The sitecustomize hook does the DoH lookup and shares the
+        # result through its on-disk cache.
+        host = _url_host(getattr(args, "url", ""))
+        if host:
+            try:
+                socket.getaddrinfo(host, 443)
+            except Exception:
+                pass
+        print(json.dumps({"success": True}), flush=True)
         return
 
     if args.action != "download" and args.action is not None:

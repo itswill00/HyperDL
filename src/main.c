@@ -1553,7 +1553,7 @@ static void cmd_info(void) {
         }
     }
 
-    char mod_version[32] = "v1.3.57";
+    char mod_version[32] = "v1.3.58";
     FILE *mp = fopen("/data/adb/modules/hyperdl/module.prop", "r");
     if (!mp) mp = fopen("/data/adb/modules_update/hyperdl/module.prop", "r");
     if (mp) {
@@ -2229,8 +2229,9 @@ static void cmd_cancel(void) {
         setresgid(2000, 2000, 2000);
         setresuid(2000, 2000, 2000);
         execl("/system/bin/cmd", "cmd", "notification", "post",
-              "-i", "@android:drawable/stat_notify_error",
               "-t", "HyperDL • Download cancelled",
+              "-i", "@android:drawable/stat_sys_download",
+              "-S", "bigtext",
               "hyperdl_task",
               "Download cancelled by user", (char *)NULL);
         _exit(0);
@@ -2359,6 +2360,10 @@ int main(int argc, char *argv[]) {
         run_python_action("update_ytdlp", NULL);
     } else if (strcmp(action, "check_update") == 0) {
         run_python_action("check_update", NULL);
+    } else if (strcmp(action, "notify_test") == 0) {
+        run_python_action("notify_test", NULL);
+    } else if (strcmp(action, "warm") == 0) {
+        run_python_action("warm", argc > 2 ? argv[2] : "");
     } else {
         printf("{\"error\":\"unknown_action\"}\n");
         return 1;

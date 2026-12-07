@@ -13,7 +13,7 @@
         </span>
         <div v-else style="display: flex; align-items: center; gap: 6px;">
           <span class="badge-pill active" @click="onVersionClick" style="cursor: pointer; user-select: none;">
-            {{ sysInfo.version || 'v1.3.57' }}
+            {{ sysInfo.version || 'v1.3.58' }}
             <Icons v-if="isVaultActive" name="lock" :size="11" style="margin-left: 4px; color: #a1a1aa;" />
           </span>
         </div>
@@ -715,7 +715,7 @@
                 <div style="font-size: 11px; color: var(--on-surface-variant);">{{ notifyMode === 'silent' ? 'Silent' : (notifyMode === 'verbose' ? 'Every progress tick' : 'Milestones only') }}</div>
               </div>
             </div>
-            <div style="display: flex; gap: 4px;">
+            <div style="display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end;">
               <button
                 class="btn"
                 :class="notifyMode === 'normal' ? 'btn-primary' : 'btn-secondary'"
@@ -739,6 +739,13 @@
                 @click="setNotifyMode('silent')"
               >
                 Silent
+              </button>
+              <button
+                class="btn btn-secondary"
+                style="padding: 2px 8px; font-size: 10px; height: 22px; border-radius: 6px; font-weight: 600;"
+                @click="previewNotification()"
+              >
+                Preview
               </button>
             </div>
           </div>
@@ -988,7 +995,7 @@
             </div>
             <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">Module version</span>
-              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.57' }}</span>
+              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.58' }}</span>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">HyperDL update</span>
@@ -1712,6 +1719,20 @@ async function setNotifyMode(mode) {
   }
 }
 
+async function previewNotification() {
+  try {
+    const raw = await runBridge('notify_test')
+    const res = parseBridgeJson(raw)
+    if (res && res.success === false) {
+      showToast('Failed to send notification', 'error')
+      return
+    }
+    showToast('Sample notification sent', 'success')
+  } catch (e) {
+    showToast('Failed to send notification', 'error')
+  }
+}
+
 const vaultDomainsText = ref('')
 const vaultDomainsCount = ref(0)
 
@@ -2249,16 +2270,25 @@ function prefetchProbe(u) {
   } catch (e) {
     return
   }
-  if (!clean || selectedFormat.value !== 'video') return
+  if (!clean) return
+  let isPickerHost = false
   try {
-    if (!needsResolutionPicker(clean)) return
+    isPickerHost = needsResolutionPicker(clean)
   } catch (e) {
-    return
+    isPickerHost = false
   }
+  // The resolution picker only applies to video requests; warming DNS is
+  // harmless for any format, so it runs for every host.
+  if (isPickerHost && selectedFormat.value !== 'video') return
   if (prefetchedUrl.value === clean && (Date.now() - prefetchTime.value) < 120000) return
   prefetchedUrl.value = clean
   prefetchTime.value = Date.now()
-  runBridge('probe_start', clean).catch(() => {})
+  if (isPickerHost) {
+    runBridge('probe_start', clean).catch(() => {})
+  } else {
+    // Pre-resolve the host so the resolver's first connection is already warm.
+    runBridge('warm', clean).catch(() => {})
+  }
 }
 
 function stopProbing() {
