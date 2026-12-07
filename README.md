@@ -47,6 +47,8 @@
 - **Cookie-aware extraction** — optional Netscape cookies unlock age-gated and login-walled media, with clear errors that tell expired sessions apart from missing ones.
 - **Clipboard watcher** — optional background daemon grabs supported links the moment they are copied.
 - **Private vault** — matching links land in a hidden, gallery-excluded folder.
+- **Polished notifications** — download progress keeps a tidy two-line body with per-state icons, the saved file size, and a preview action.
+- **Fast connect** — a shared yt-dlp cache, cross-process DNS/DoH caching, and link prewarming shorten the wait before the first byte.
 
 > [!TIP]
 > Everything below runs as root on the device itself. There is no server component and no account to create.
@@ -95,12 +97,25 @@ This rebuilds the native bridge, rebundles the extractor and WebUI, syncs the ru
 
 | WebUI Tab | What it does |
 | :--- | :--- |
-| **Downloader** | Paste links, pick formats, queue links, track progress, manage the download list |
+| **Downloader** | Paste links, pick formats, queue links, track progress, manage the download list, and reach **Automation & Settings** (notifications, auto-download, destination folder) |
 | **Cookies** | View and manage the optional cookie session used for gated media |
-| **Terminal** | Run commands and inspect live output on-device |
+| **Console** | Run commands and inspect live output on-device |
+| **Vault** | Appears when the private vault is enabled; manage the watched domain list |
 
 > [!TIP]
 > Copying a supported link while the clipboard daemon is active fills the input for you — no manual paste needed.
+
+### Notifications
+
+Progress is mirrored to the system notification shade: a two-line body with percent, speed, and ETA, a status icon that matches the current state, and the saved file size once a download finishes.
+
+| Mode | Behavior |
+| :--- | :--- |
+| **Normal** | One update per milestone (25/50/75%) plus every state change |
+| **Verbose** | Every progress tick |
+| **Silent** | No download notifications |
+
+The mode buttons and a **Preview** action (send a sample notification) live in the Downloader tab's **Automation & Settings** section. Vault downloads never expose a title, filename, or URL in notifications.
 
 ### Queue
 
@@ -166,6 +181,9 @@ Download/HyperDL/.vault/Stream/
 - Toggle: WebUI action backed by `/data/adb/hyperdl/vault.enabled`.
 - Domain list: `/data/adb/hyperdl/vault_domains.conf` (safe to extend with your own entries — updates only append missing lines, never overwrite yours).
 - Editor: the vault tab shows the watched list with a count. Saving validates every line and skips bad ones instead of breaking routing.
+
+> [!NOTE]
+> The vault hides matching downloads from the gallery and keeps them out of the media index. It is privacy from gallery apps, not encryption — anything with full-storage or root access can still read the files.
 
 <details>
 <summary>How the routing works</summary>
@@ -320,7 +338,7 @@ HyperDL/
 │   └── index.html           # Inlined single-file WebUI (built from webui/)
 ├── webui/
 │   ├── src/
-│   │   ├── App.vue          # Multi-tab view (Downloader, Cookies, Terminal)
+│   │   ├── App.vue          # Multi-tab view (Downloader, Cookies, Console, Vault)
 │   │   ├── assets/main.css  # Material 3 monochrome theme
 │   │   ├── components/      # Vector icons and platform chips
 │   │   └── helpers/shell.js # KernelSU / APatch execution bridge
@@ -423,7 +441,7 @@ Public links should work without cookies. For gated content, add a Netscape cook
 <details>
 <summary><strong>First YouTube download is slow to start</strong></summary>
 
-Normal. The bundled yt-dlp pays a one-time cold-start cost (~1.5s) while resolving the stream. Subsequent downloads in the same session start faster.
+Normal. The bundled yt-dlp pays a one-time cold-start cost while resolving the stream. Since v1.3.58 a shared yt-dlp cache, cross-process DNS caching, and link prewarming cut the repeat work, so later downloads start faster.
 
 </details>
 
