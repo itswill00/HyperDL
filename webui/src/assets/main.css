@@ -229,6 +229,120 @@ html, body, #app {
   line-height: 1.45;
 }
 
+/* Library snapshot: a quick, glanceable summary of what's on the device. */
+.lib-card {
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
+  border-radius: 20px;
+  padding: 16px;
+  margin-bottom: 14px;
+  box-shadow: var(--shadow-2), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.lib-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lib-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--on-surface);
+}
+
+.lib-sub {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+  margin-top: 1px;
+}
+
+.lib-bar {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-container-high);
+  margin: 12px 0 14px;
+  gap: 2px;
+}
+
+.lib-seg {
+  height: 100%;
+  min-width: 0;
+}
+
+.lib-seg.video {
+  background: var(--on-surface);
+}
+
+.lib-seg.image {
+  background: var(--on-surface-variant);
+}
+
+.lib-seg.audio {
+  background: var(--outline);
+}
+
+.lib-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.lib-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 6px;
+  background: var(--surface-container-low);
+  border: 1px solid var(--outline-variant);
+  border-radius: 12px;
+}
+
+.lib-stat-icon {
+  color: var(--on-surface-variant);
+  margin-bottom: 2px;
+}
+
+.lib-num {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--on-surface);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.lib-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--on-surface-variant);
+  letter-spacing: 0.2px;
+}
+
+.lib-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.lib-dot.video {
+  background: var(--on-surface);
+}
+
+.lib-dot.image {
+  background: var(--on-surface-variant);
+}
+
+.lib-dot.audio {
+  background: var(--outline);
+}
+
 .md3-card {
   background: var(--surface-container);
   border-radius: 20px;

@@ -1,7 +1,7 @@
 {
-  "version": "v1.3.60",
-  "versionCode": 13600,
-  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.60/HyperDL-v1.3.60.zip",
+  "version": "v1.3.61",
+  "versionCode": 13610,
+  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.61/HyperDL-v1.3.61.zip",
   "changelog": "https://raw.githubusercontent.com/itswill00/HyperDL/main/README.md",
-  "notes": "Gives the WebUI a clearly different look with a darker canvas, a taller gradient header, a white active tab, roomier cards, and larger controls."
+  "notes": "Adds a Library snapshot to the downloader: a card that shows how much of your library is video, images, and audio, with a distribution bar and live counts."
 }

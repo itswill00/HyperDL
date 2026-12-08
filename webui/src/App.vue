@@ -13,7 +13,7 @@
         </span>
         <div v-else style="display: flex; align-items: center; gap: 6px;">
           <span class="badge-pill active" @click="onVersionClick" style="cursor: pointer; user-select: none;">
-            {{ sysInfo.version || 'v1.3.60' }}
+            {{ sysInfo.version || 'v1.3.61' }}
             <Icons v-if="isVaultActive" name="lock" :size="11" style="margin-left: 4px; color: #a1a1aa;" />
           </span>
         </div>
@@ -489,6 +489,37 @@
         </section>
 
         
+
+        <div class="lib-card rise-in" v-if="historyList.length > 0">
+          <div class="lib-head">
+            <div>
+              <div class="lib-title">Library</div>
+              <div class="lib-sub">{{ historyList.length }} item{{ historyList.length === 1 ? '' : 's' }} · {{ formatFileSize(libraryBytes) }}</div>
+            </div>
+          </div>
+          <div class="lib-bar" v-if="libraryBytes > 0">
+            <span class="lib-seg video" :style="{ flexGrow: videoBytes }"></span>
+            <span class="lib-seg image" :style="{ flexGrow: imageBytes }"></span>
+            <span class="lib-seg audio" :style="{ flexGrow: audioBytes }"></span>
+          </div>
+          <div class="lib-stats">
+            <div class="lib-stat">
+              <Icons name="video" :size="15" class="lib-stat-icon" />
+              <span class="lib-num">{{ videoCount }}</span>
+              <span class="lib-lbl"><span class="lib-dot video"></span>Videos</span>
+            </div>
+            <div class="lib-stat">
+              <Icons name="image" :size="15" class="lib-stat-icon" />
+              <span class="lib-num">{{ imageCount }}</span>
+              <span class="lib-lbl"><span class="lib-dot image"></span>Images</span>
+            </div>
+            <div class="lib-stat">
+              <Icons name="music" :size="15" class="lib-stat-icon" />
+              <span class="lib-num">{{ audioCount }}</span>
+              <span class="lib-lbl"><span class="lib-dot audio"></span>Audio</span>
+            </div>
+          </div>
+        </div>
 
         <div style="display: flex; align-items: center; justify-content: space-between; margin-top: 18px; margin-bottom: 8px; min-height: 32px;">
           <template v-if="selectedFiles.size > 0">
@@ -999,7 +1030,7 @@
             </div>
             <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">Module version</span>
-              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.60' }}</span>
+              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.61' }}</span>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">HyperDL update</span>
@@ -2805,6 +2836,13 @@ async function fetchHistory() {
 const videoCount = computed(() => historyList.value.filter(i => isVideoExt(i.ext)).length)
 const imageCount = computed(() => historyList.value.filter(i => isImageExt(i.ext)).length)
 const audioCount = computed(() => historyList.value.filter(i => isAudioExt(i.ext)).length)
+
+// Byte totals that back the library snapshot card. `bytes` comes from the
+// native scan; fall back to 0 so a malformed row cannot poison the sum.
+const libraryBytes = computed(() => historyList.value.reduce((s, i) => s + (Number(i.bytes) || 0), 0))
+const videoBytes = computed(() => historyList.value.filter(i => isVideoExt(i.ext)).reduce((s, i) => s + (Number(i.bytes) || 0), 0))
+const imageBytes = computed(() => historyList.value.filter(i => isImageExt(i.ext)).reduce((s, i) => s + (Number(i.bytes) || 0), 0))
+const audioBytes = computed(() => historyList.value.filter(i => isAudioExt(i.ext)).reduce((s, i) => s + (Number(i.bytes) || 0), 0))
 
 const albumMap = computed(() => {
   const groups = new Map()
