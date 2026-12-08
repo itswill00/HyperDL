@@ -1,7 +1,7 @@
 {
-  "version": "v1.3.61",
-  "versionCode": 13610,
-  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.61/HyperDL-v1.3.61.zip",
+  "version": "v1.3.62",
+  "versionCode": 13620,
+  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.62/HyperDL-v1.3.62.zip",
   "changelog": "https://raw.githubusercontent.com/itswill00/HyperDL/main/README.md",
-  "notes": "Adds a Library snapshot to the downloader: a card that shows how much of your library is video, images, and audio, with a distribution bar and live counts."
+  "notes": "Makes the Library snapshot interactive: tap a media type to filter the list, and see a per-platform breakdown of what you have stored."
 }

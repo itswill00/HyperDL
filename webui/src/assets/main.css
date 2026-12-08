@@ -300,6 +300,19 @@ html, body, #app {
   background: var(--surface-container-low);
   border: 1px solid var(--outline-variant);
   border-radius: 12px;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s cubic-bezier(0.2, 0, 0, 1);
+  will-change: transform;
+}
+
+.lib-stat:active {
+  transform: scale(0.97);
+}
+
+.lib-stat.active {
+  background: var(--primary-container);
+  border-color: var(--primary);
 }
 
 .lib-stat-icon {
@@ -341,6 +354,52 @@ html, body, #app {
 
 .lib-dot.audio {
   background: var(--outline);
+}
+
+.lib-plats {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.lib-plat {
+  display: grid;
+  grid-template-columns: 82px 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.lib-plat-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--on-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-plat-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-container-high);
+  overflow: hidden;
+}
+
+.lib-plat-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--on-surface-variant);
+}
+
+.lib-plat-size {
+  font-size: 10px;
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .md3-card {

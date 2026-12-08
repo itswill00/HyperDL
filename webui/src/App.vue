@@ -13,7 +13,7 @@
         </span>
         <div v-else style="display: flex; align-items: center; gap: 6px;">
           <span class="badge-pill active" @click="onVersionClick" style="cursor: pointer; user-select: none;">
-            {{ sysInfo.version || 'v1.3.61' }}
+            {{ sysInfo.version || 'v1.3.62' }}
             <Icons v-if="isVaultActive" name="lock" :size="11" style="margin-left: 4px; color: #a1a1aa;" />
           </span>
         </div>
@@ -503,20 +503,39 @@
             <span class="lib-seg audio" :style="{ flexGrow: audioBytes }"></span>
           </div>
           <div class="lib-stats">
-            <div class="lib-stat">
+            <div
+              class="lib-stat"
+              :class="{ active: selectedCategory === 'video' }"
+              @click="selectedCategory = (selectedCategory === 'video' ? 'all' : 'video')"
+            >
               <Icons name="video" :size="15" class="lib-stat-icon" />
               <span class="lib-num">{{ videoCount }}</span>
               <span class="lib-lbl"><span class="lib-dot video"></span>Videos</span>
             </div>
-            <div class="lib-stat">
+            <div
+              class="lib-stat"
+              :class="{ active: selectedCategory === 'image' }"
+              @click="selectedCategory = (selectedCategory === 'image' ? 'all' : 'image')"
+            >
               <Icons name="image" :size="15" class="lib-stat-icon" />
               <span class="lib-num">{{ imageCount }}</span>
               <span class="lib-lbl"><span class="lib-dot image"></span>Images</span>
             </div>
-            <div class="lib-stat">
+            <div
+              class="lib-stat"
+              :class="{ active: selectedCategory === 'audio' }"
+              @click="selectedCategory = (selectedCategory === 'audio' ? 'all' : 'audio')"
+            >
               <Icons name="music" :size="15" class="lib-stat-icon" />
               <span class="lib-num">{{ audioCount }}</span>
               <span class="lib-lbl"><span class="lib-dot audio"></span>Audio</span>
+            </div>
+          </div>
+          <div class="lib-plats" v-if="platformBreakdown.length > 1">
+            <div class="lib-plat" v-for="p in platformBreakdown" :key="p.name">
+              <span class="lib-plat-name" :title="p.name">{{ p.name }}</span>
+              <span class="lib-plat-track"><span class="lib-plat-fill" :style="{ width: p.pct + '%' }"></span></span>
+              <span class="lib-plat-size">{{ formatFileSize(p.bytes) }}</span>
             </div>
           </div>
         </div>
@@ -1030,7 +1049,7 @@
             </div>
             <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">Module version</span>
-              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.61' }}</span>
+              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.62' }}</span>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">HyperDL update</span>
@@ -2843,6 +2862,33 @@ const libraryBytes = computed(() => historyList.value.reduce((s, i) => s + (Numb
 const videoBytes = computed(() => historyList.value.filter(i => isVideoExt(i.ext)).reduce((s, i) => s + (Number(i.bytes) || 0), 0))
 const imageBytes = computed(() => historyList.value.filter(i => isImageExt(i.ext)).reduce((s, i) => s + (Number(i.bytes) || 0), 0))
 const audioBytes = computed(() => historyList.value.filter(i => isAudioExt(i.ext)).reduce((s, i) => s + (Number(i.bytes) || 0), 0))
+
+// Per-platform split of the library, keyed off the first path segment of the
+// folder ("TikTok/uploader" -> "TikTok"). Weighted by size when sizes are
+// known, otherwise by file count so the bars still read correctly.
+const platformBreakdown = computed(() => {
+  const useBytes = libraryBytes.value > 0
+  const map = new Map()
+  for (const it of historyList.value) {
+    const folder = String(it.folder || '').trim()
+    const name = folder ? folder.split('/')[0] : 'Root'
+    const row = map.get(name) || { name, weight: 0, bytes: 0, count: 0 }
+    row.weight += useBytes ? (Number(it.bytes) || 0) : 1
+    row.bytes += Number(it.bytes) || 0
+    row.count += 1
+    map.set(name, row)
+  }
+  let rows = [...map.values()].sort((a, b) => b.weight - a.weight)
+  if (rows.length > 6) {
+    const other = rows.slice(5).reduce(
+      (a, r) => ({ name: 'Other', weight: a.weight + r.weight, bytes: a.bytes + r.bytes, count: a.count + r.count }),
+      { name: 'Other', weight: 0, bytes: 0, count: 0 }
+    )
+    rows = [...rows.slice(0, 5), other]
+  }
+  const total = rows.reduce((s, r) => s + r.weight, 0) || 1
+  return rows.map(r => ({ ...r, pct: Math.min(100, Math.max(3, Math.round((r.weight / total) * 100))) }))
+})
 
 const albumMap = computed(() => {
   const groups = new Map()
