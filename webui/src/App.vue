@@ -13,7 +13,7 @@
         </span>
         <div v-else style="display: flex; align-items: center; gap: 6px;">
           <span class="badge-pill active" @click="onVersionClick" style="cursor: pointer; user-select: none;">
-            {{ sysInfo.version || 'v1.3.59' }}
+            {{ sysInfo.version || 'v1.3.60' }}
             <Icons v-if="isVaultActive" name="lock" :size="11" style="margin-left: 4px; color: #a1a1aa;" />
           </span>
         </div>
@@ -999,7 +999,7 @@
             </div>
             <div style="display: flex; justify-content: space-between; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">Module version</span>
-              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.59' }}</span>
+              <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ sysInfo.version || 'v1.3.60' }}</span>
             </div>
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">HyperDL update</span>
@@ -3683,9 +3683,9 @@ onUnmounted(() => {
 .tabs-control {
   display: flex;
   background: var(--surface-container-low);
-  border: 1px solid var(--surface-container-high);
-  border-radius: 14px;
-  padding: 3px;
+  border: 1px solid var(--outline-variant);
+  border-radius: 16px;
+  padding: 4px;
   gap: 4px;
 }
 
@@ -3695,13 +3695,13 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  padding: 8px 12px;
-  border-radius: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
   border: none;
   background: transparent;
   color: var(--on-surface-variant);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
   user-select: none;
   transition: transform 0.12s cubic-bezier(0.2, 0, 0, 1), background-color 0.15s ease, color 0.15s ease;
@@ -3713,10 +3713,10 @@ onUnmounted(() => {
 }
 
 .tab-btn.active {
-  background: var(--surface-container-high);
-  color: var(--on-surface);
-  font-weight: 600;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 700;
+  box-shadow: var(--shadow-1);
 }
 
 .cookies-textarea {

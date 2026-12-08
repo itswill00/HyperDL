@@ -1,7 +1,7 @@
 {
-  "version": "v1.3.59",
-  "versionCode": 13590,
-  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.59/HyperDL-v1.3.59.zip",
+  "version": "v1.3.60",
+  "versionCode": 13600,
+  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.60/HyperDL-v1.3.60.zip",
   "changelog": "https://raw.githubusercontent.com/itswill00/HyperDL/main/README.md",
-  "notes": "Polishes the WebUI with visible keyboard focus rings, reduced-motion support, a real library empty state, and consistent elevation, plus assorted accessibility fixes."
+  "notes": "Gives the WebUI a clearly different look with a darker canvas, a taller gradient header, a white active tab, roomier cards, and larger controls."
 }
