@@ -1,7 +1,7 @@
 {
-  "version": "v1.3.62",
-  "versionCode": 13620,
-  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.62/HyperDL-v1.3.62.zip",
+  "version": "v1.3.63",
+  "versionCode": 13630,
+  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.63/HyperDL-v1.3.63.zip",
   "changelog": "https://raw.githubusercontent.com/itswill00/HyperDL/main/README.md",
-  "notes": "Makes the Library snapshot interactive: tap a media type to filter the list, and see a per-platform breakdown of what you have stored."
+  "notes": "Shrinks the installed module from 116 MB to 38 MB by swapping the full Termux FFmpeg closure for a 10 MB minimal build that still handles HLS, audio conversion, remux, and slideshows."
 }
