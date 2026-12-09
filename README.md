@@ -330,6 +330,8 @@ HyperDL/
 ├── scripts/
 │   ├── bundle_engine.py     # Compiles the extractor into .pyc bundle and C header
 │   ├── bundle_runtime.py    # Assembles the standalone ARM64 Python runtime
+│   ├── build_ffmpeg_min.sh  # Builds the 10 MB minimal FFmpeg used by the runtime
+│   ├── slim_runtime.py      # Swaps runtime/ to the minimal FFmpeg closure
 │   ├── optimize_ytdlp.py    # Converts yt-dlp into a pure bytecode archive
 │   └── bump_version.py      # Version bump helper used by build.sh --bump
 ├── src/
@@ -425,6 +427,16 @@ It is not part of the normal loop: `./build.sh` only re-runs it when you invoke
 it directly. A plain `./build.sh` reuses the existing `runtime/` payload; on a
 fresh clone, run `python3 scripts/bundle_runtime.py` once first because
 `runtime/` is a git-ignored build output.
+
+The stock Termux FFmpeg closure is about 91 MB because it links every encoder
+Termux ships. HyperDL only remuxes, re-encodes audio, reads HLS over TLS, and
+builds image slideshows, so `scripts/build_ffmpeg_min.sh` builds a 10 MB
+FFmpeg with exactly those parts. Run it once (it needs the Termux development
+packages for `openssl`, `libmp3lame`, `libopus`, `libx264`, and `zlib`), then
+`python3 scripts/slim_runtime.py` swaps the minimal build into `runtime/`.
+`bundle_runtime.py` runs the same slim step automatically whenever
+`scripts/ffmpeg-min/out` exists, which takes the installed module from about
+116 MB to 38 MB.
 
 ---
 

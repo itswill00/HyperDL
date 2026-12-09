@@ -262,6 +262,20 @@ exec "$DIR/{tool}.bin" "$@"
             sys.exit(1)
     print("Standalone ffmpeg/ffprobe verification passed.")
 
+    # Swap in the minimal FFmpeg build when it exists. This is what takes the
+    # module from ~116 MB to ~38 MB; without it the Termux media closure ships.
+    slim_dir = os.path.join(PROJECT_DIR, "scripts", "ffmpeg-min", "out")
+    if os.path.isdir(slim_dir):
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import slim_runtime
+            print("slim ffmpeg build found, shrinking the media closure...")
+            slim_runtime.slim(slim_dir)
+        except Exception as exc:
+            print(f"warning: slim runtime failed ({exc}); keeping the full closure", file=sys.stderr)
+    else:
+        print("hint: run scripts/build_ffmpeg_min.sh then scripts/slim_runtime.py to shrink FFmpeg")
+
     total_bytes = sum(os.path.getsize(os.path.join(r, f)) for r, d, files in os.walk(TARGET_DIR) for f in files)
     print(f"Standalone Python runtime bundled ({total_bytes / (1024*1024):.1f} MB in {TARGET_DIR})")
 

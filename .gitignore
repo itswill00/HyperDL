@@ -25,3 +25,6 @@ webroot/index.html
 
 releases/
 *.txt
+
+# Minimal FFmpeg build output (regenerate with scripts/build_ffmpeg_min.sh)
+scripts/ffmpeg-min/

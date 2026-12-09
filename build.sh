@@ -172,6 +172,7 @@ if [ "$DEPLOY" = "true" ]; then
 
         if [ -d runtime ]; then
             echo '   syncing runtime...'
+            rm -rf \"\$TARGET/runtime\"
             cp -rf runtime \"\$TARGET/\"
         fi
 
