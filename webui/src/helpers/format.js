@@ -181,6 +181,11 @@ export function needsResolutionPicker(u) {
   }
 }
 
+export function platformOfFolder(folder) {
+  const trimmed = String(folder || '').trim()
+  return trimmed ? trimmed.split('/')[0] : 'Root'
+}
+
 export function shellEscape(arg) {
   return "'" + String(arg).replace(/'/g, "'\\''") + "'"
 }

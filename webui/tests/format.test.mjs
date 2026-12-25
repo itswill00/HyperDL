@@ -16,7 +16,8 @@ import {
   isVideoExt,
   isImageExt,
   isAudioExt,
-  getExtIcon
+  getExtIcon,
+  platformOfFolder
 } from '../src/helpers/format.js'
 
 test('cleanDisplayName strips real extractor id suffixes', () => {
@@ -150,4 +151,13 @@ test('needsResolutionPicker only for youtube', () => {
   assert.equal(needsResolutionPicker('https://notyoutube.com/watch?v=a'), false)
   assert.equal(needsResolutionPicker('https://m.youtube.com/watch?v=a'), true)
   assert.equal(needsResolutionPicker(''), false)
+})
+
+test('platformOfFolder maps nested folders to the platform name', () => {
+  assert.equal(platformOfFolder('TikTok/pokemonlife22'), 'TikTok')
+  assert.equal(platformOfFolder('Youtube/Channel Name'), 'Youtube')
+  assert.equal(platformOfFolder('Instagram'), 'Instagram')
+  assert.equal(platformOfFolder(''), 'Root')
+  assert.equal(platformOfFolder(null), 'Root')
+  assert.equal(platformOfFolder('  Streamable  '), 'Streamable')
 })

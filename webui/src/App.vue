@@ -531,12 +531,21 @@
               <span class="lib-lbl"><span class="lib-dot audio"></span>Audio</span>
             </div>
           </div>
-          <div class="lib-plats" v-if="platformBreakdown.length > 1">
-            <div class="lib-plat" v-for="p in platformBreakdown" :key="p.name">
+          <div class="lib-plats" v-if="platformBreakdown.length > 1 || selectedPlatform">
+            <button
+              type="button"
+              class="lib-plat"
+              v-for="p in platformBreakdown"
+              :key="p.name"
+              :class="{ active: selectedPlatform === p.name }"
+              :aria-pressed="selectedPlatform === p.name"
+              :title="selectedPlatform === p.name ? 'Clear platform filter' : 'Filter by ' + p.name"
+              @click="togglePlatformFilter(p.name)"
+            >
               <span class="lib-plat-name" :title="p.name">{{ p.name }}</span>
               <span class="lib-plat-track"><span class="lib-plat-fill" :style="{ width: p.pct + '%' }"></span></span>
               <span class="lib-plat-size">{{ formatFileSize(p.bytes) }}</span>
-            </div>
+            </button>
           </div>
         </div>
 
@@ -562,7 +571,7 @@
           </template>
 
           <template v-else>
-            <div class="section-title" style="margin: 0;">Recent downloads ({{ historyList.length }})</div>
+            <div class="section-title" style="margin: 0;">Recent downloads ({{ hasActiveFilter ? filteredHistoryList.length + '/' + historyList.length : historyList.length }})</div>
             <div style="display: flex; gap: 6px; align-items: center;">
               <button class="btn btn-secondary soft-fade-in" style="padding: 4px 8px; font-size: 11px;" v-if="historyList.length > 0" @click="toggleSelectAll">
                 Select
@@ -633,6 +642,14 @@
             >
               <Icons name="music" :size="12" />
               <span>Audio ({{ audioCount }})</span>
+            </button>
+            <button
+              v-if="selectedPlatform"
+              class="filter-chip active soft-fade-in"
+              @click="selectedPlatform = ''"
+              title="Clear platform filter"
+            >
+              <span>{{ selectedPlatform }} ✕</span>
             </button>
           </div>
 
@@ -724,7 +741,7 @@
 
         <div v-else-if="historyList.length > 0 && filteredHistoryList.length === 0" class="md3-card soft-fade-in" style="text-align: center; padding: 20px 16px;">
           <div style="font-size: 12px; color: var(--on-surface-variant); margin-bottom: 8px;">
-            No media matching "{{ searchQuery }}" in this filter
+            No media matching {{ activeFilterSummary || 'this filter' }}
           </div>
           <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 11px; margin: 0 auto;" @click="clearSearchAndFilter">
             Clear filter
@@ -1076,7 +1093,7 @@
             <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--surface-container-high); padding-bottom: 6px;">
               <span style="color: var(--on-surface-variant);">yt-dlp binary</span>
               <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ ytdlpInfo.current || '2026.08.19' }}</span>
+                <span style="font-family: inherit; font-variant-numeric: tabular-nums; color: var(--on-surface);">{{ ytdlpInfo.current || '—' }}</span>
                 <button
                   class="btn"
                   :class="ytdlpInfo.has_update ? 'btn-primary' : 'btn-secondary'"
@@ -1476,6 +1493,7 @@ import {
   formatFileSize,
   formatTruncatedUrl,
   cleanDisplayName,
+  platformOfFolder,
   isVideoExt,
   isImageExt,
   isAudioExt,
@@ -1639,6 +1657,7 @@ const isCleaningJunk = ref(false)
 
 const searchQuery = ref('')
 const selectedCategory = ref('all')
+const selectedPlatform = ref('')
 
 const previewModal = ref({
   show: false,
@@ -2870,9 +2889,8 @@ const platformBreakdown = computed(() => {
   const useBytes = libraryBytes.value > 0
   const map = new Map()
   for (const it of historyList.value) {
-    const folder = String(it.folder || '').trim()
-    const name = folder ? folder.split('/')[0] : 'Root'
-    const row = map.get(name) || { name, weight: 0, bytes: 0, count: 0 }
+    const name = platformOfFolder(it.folder)
+    const row = map.get(name) || { name, names: [name], weight: 0, bytes: 0, count: 0 }
     row.weight += useBytes ? (Number(it.bytes) || 0) : 1
     row.bytes += Number(it.bytes) || 0
     row.count += 1
@@ -2880,9 +2898,16 @@ const platformBreakdown = computed(() => {
   }
   let rows = [...map.values()].sort((a, b) => b.weight - a.weight)
   if (rows.length > 6) {
-    const other = rows.slice(5).reduce(
-      (a, r) => ({ name: 'Other', weight: a.weight + r.weight, bytes: a.bytes + r.bytes, count: a.count + r.count }),
-      { name: 'Other', weight: 0, bytes: 0, count: 0 }
+    const folded = rows.slice(5)
+    const other = folded.reduce(
+      (a, r) => ({
+        name: 'Other',
+        names: [...a.names, ...r.names],
+        weight: a.weight + r.weight,
+        bytes: a.bytes + r.bytes,
+        count: a.count + r.count
+      }),
+      { name: 'Other', names: [], weight: 0, bytes: 0, count: 0 }
     )
     rows = [...rows.slice(0, 5), other]
   }
@@ -2917,6 +2942,11 @@ const filteredHistoryList = computed(() => {
   } else if (selectedCategory.value === 'audio') {
     list = list.filter(i => isAudioExt(i.ext))
   }
+  if (selectedPlatform.value) {
+    const row = platformBreakdown.value.find(r => r.name === selectedPlatform.value)
+    const names = row ? row.names : [selectedPlatform.value]
+    list = list.filter(i => names.includes(platformOfFolder(i.folder)))
+  }
 
   const q = (searchQuery.value || '').trim().toLowerCase()
   if (q) {
@@ -2950,7 +2980,25 @@ function setSortOrder(v) {
 function clearSearchAndFilter() {
   searchQuery.value = ''
   selectedCategory.value = 'all'
+  selectedPlatform.value = ''
 }
+
+function togglePlatformFilter(name) {
+  selectedPlatform.value = selectedPlatform.value === name ? '' : name
+}
+
+const hasActiveFilter = computed(() =>
+  selectedCategory.value !== 'all' || !!selectedPlatform.value || !!(searchQuery.value || '').trim()
+)
+
+const activeFilterSummary = computed(() => {
+  const parts = []
+  if (selectedPlatform.value) parts.push('platform ' + selectedPlatform.value)
+  if (selectedCategory.value !== 'all') parts.push(selectedCategory.value)
+  const q = (searchQuery.value || '').trim()
+  if (q) parts.push('"' + q + '"')
+  return parts.join(' · ')
+})
 
 const storageBarPercent = computed(() => {
   if (!storageStats.value.total_bytes || storageStats.value.total_bytes <= 0) return 0

@@ -359,7 +359,7 @@ html, body, #app {
 .lib-plats {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 2px;
   margin-top: 14px;
   padding-top: 14px;
   border-top: 1px solid var(--outline-variant);
@@ -370,6 +370,38 @@ html, body, #app {
   grid-template-columns: 82px 1fr auto;
   align-items: center;
   gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.lib-plat:hover {
+  background: var(--surface-container-low);
+}
+
+.lib-plat:active {
+  transform: scale(0.99);
+}
+
+.lib-plat.active {
+  background: var(--primary-container);
+  border-color: var(--primary);
+}
+
+.lib-plat.active .lib-plat-fill {
+  background: var(--primary);
+}
+
+.lib-plat.active .lib-plat-size {
+  color: var(--on-surface);
 }
 
 .lib-plat-name {
