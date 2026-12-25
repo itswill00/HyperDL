@@ -1,7 +1,7 @@
 {
-  "version": "v1.3.63",
-  "versionCode": 13630,
-  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.63/HyperDL-v1.3.63.zip",
+  "version": "v1.3.64",
+  "versionCode": 13640,
+  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.64/HyperDL-v1.3.64.zip",
   "changelog": "https://raw.githubusercontent.com/itswill00/HyperDL/main/README.md",
-  "notes": "Shrinks the installed module from 116 MB to 38 MB by swapping the full Termux FFmpeg closure for a 10 MB minimal build that still handles HLS, audio conversion, remux, and slideshows."
+  "notes": "Updates the bundled yt-dlp to 2026.12.12 with its Bilibili and YouTube fixes after a live test pass across every supported platform."
 }
