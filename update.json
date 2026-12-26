@@ -1,7 +1,7 @@
 {
-  "version": "v1.3.64",
-  "versionCode": 13640,
-  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.64/HyperDL-v1.3.64.zip",
+  "version": "v1.3.65",
+  "versionCode": 13650,
+  "zipUrl": "https://github.com/itswill00/HyperDL/releases/download/v1.3.65/HyperDL-v1.3.65.zip",
   "changelog": "https://raw.githubusercontent.com/itswill00/HyperDL/main/README.md",
-  "notes": "Updates the bundled yt-dlp to 2026.12.12 with its Bilibili and YouTube fixes after a live test pass across every supported platform."
+  "notes": "Adds interactive platform filtering in the Library snapshot and native Vault resolvers for Tube8, Beeg, and Japaneseporn, plus Nuvid's new redirect domain."
 }
