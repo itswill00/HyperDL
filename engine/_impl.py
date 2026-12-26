@@ -16,6 +16,7 @@ import html as pyhtml
 import urllib.request
 import urllib.parse
 import urllib.error
+import http.cookiejar
 
 socket.setdefaulttimeout(15)
 
@@ -298,6 +299,12 @@ def get_target_directory(base_outdir, info, url=""):
             platform = "Streamable"
         elif _host_in(host, ("bsky.app",)):
             platform = "Bluesky"
+        elif _host_in(host, ("tube8.com",)):
+            platform = "Tube8"
+        elif _host_in(host, ("beeg.com",)):
+            platform = "Beeg"
+        elif _host_in(host, ("japaneseporn.xxx",)):
+            platform = "Japaneseporn"
         else:
             ext_key = str(info.get("extractor_key") or info.get("extractor") or "").strip()
             platform = ext_key if ext_key else "Media"
@@ -3548,6 +3555,234 @@ def resolve_streamable(url, fmt="video"):
     return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False, "title": f"Streamable_{vid_id}", "platform": "Streamable"}
 
 
+def _fetch_json_url(url, headers=None, timeout=8):
+    hdrs = {"User-Agent": USER_AGENT, "Accept": "application/json, text/plain, */*"}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+def resolve_tube8(url, fmt="video"):
+    update_status("resolving", title="Resolving Tube8 media...")
+    clean = url.split("#", 1)[0].split("?", 1)[0]
+    ids = re.findall(r'/(\d{3,})(?:/|$)', clean)
+    vid_id = ids[-1] if ids else hashlib.md5(url.encode()).hexdigest()[:8]
+    base = {"title": f"Tube8_{vid_id}", "id": vid_id, "platform": "Tube8",
+            "ext": "mp4", "kind": "video"}
+    hdrs = {
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Cookie": "age_verified=1",
+    }
+    try:
+        req = urllib.request.Request(url, headers=hdrs)
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            page_url = resp.geturl()
+            html = resp.read(600000).decode("utf-8", "ignore")
+    except Exception as e:
+        print(f"Tube8 page note: {e}", file=sys.stderr)
+        return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False,
+                "title": base["title"], "platform": "Tube8", "id": vid_id}
+
+    raw_title = _meta_content(html, "og:title") or ""
+    if not raw_title:
+        mt = re.search(r'<title[^>]*>(.*?)</title>', html, re.I | re.S)
+        raw_title = mt.group(1) if mt else ""
+    if raw_title:
+        base["title"] = re.sub(r'\s+', ' ', pyhtml.unescape(raw_title)).strip() or base["title"]
+
+    m = re.search(r'"mediaDefinitions"\s*:', html)
+    if not m:
+        print("Tube8 page note: media definitions missing", file=sys.stderr)
+        return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False,
+                "title": base["title"], "platform": "Tube8", "id": vid_id}
+    try:
+        defs, _ = json.JSONDecoder().raw_decode(html[m.end():].lstrip())
+    except Exception as e:
+        print(f"Tube8 manifest note: {e}", file=sys.stderr)
+        return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False,
+                "title": base["title"], "platform": "Tube8", "id": vid_id}
+
+    api_hdrs = {
+        "User-Agent": USER_AGENT,
+        "Accept": "application/json, text/plain, */*",
+        "Referer": page_url,
+        "Cookie": "age_verified=1",
+    }
+    mp4_variants = []
+    hls_master = ""
+    for d in (defs if isinstance(defs, list) else []):
+        if not isinstance(d, dict):
+            continue
+        api_url = d.get("videoUrl")
+        if not api_url:
+            continue
+        try:
+            payload = _fetch_json_url(api_url, api_hdrs)
+        except Exception as e:
+            print(f"Tube8 manifest fetch note: {e}", file=sys.stderr)
+            continue
+        entries = payload if isinstance(payload, list) else [payload]
+        for ent in entries:
+            if not isinstance(ent, dict):
+                continue
+            vurl = pyhtml.unescape(str(ent.get("videoUrl") or "").replace("\\/", "/"))
+            if not vurl.startswith("http"):
+                continue
+            kind = str(ent.get("format") or d.get("format") or "").lower()
+            if "hls" in kind or ".m3u8" in vurl.lower():
+                if not hls_master:
+                    hls_master = vurl
+            else:
+                try:
+                    quality = int(ent.get("quality") or ent.get("height") or 0)
+                except Exception:
+                    quality = 0
+                mp4_variants.append((quality, vurl))
+
+    candidates = []
+    seen = set()
+    for quality, vurl in sorted(mp4_variants, key=lambda x: x[0], reverse=True):
+        if vurl in seen:
+            continue
+        seen.add(vurl)
+        candidates.append({"url": vurl, "label": f"MP4 {quality}p" if quality else "MP4"})
+    if candidates:
+        item = {**base, "url": candidates[0]["url"], "candidates": candidates}
+        if hls_master:
+            def _tube8_hls(base=base, hls_master=hls_master):
+                return {**base, "url": hls_master, "is_m3u8": True}
+            item["fallback"] = _tube8_hls
+        return item
+    if hls_master:
+        return {**base, "url": hls_master, "is_m3u8": True}
+    print("Tube8 resolution note: no streams found", file=sys.stderr)
+    return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False,
+            "title": base["title"], "platform": "Tube8", "id": vid_id}
+
+def resolve_beeg(url, fmt="video"):
+    update_status("resolving", title="Resolving Beeg media...")
+    m = re.search(r'beeg\.com/(?:video/)?-?(\d+)', url)
+    if not m:
+        return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False,
+                "title": "Beeg video", "platform": "Beeg"}
+    vid_id = m.group(1)
+    base = {"title": f"Beeg_{vid_id}", "id": vid_id, "platform": "Beeg",
+            "ext": "mp4", "kind": "video"}
+    facts = None
+    try:
+        facts = _fetch_json_url(f"https://store.externulls.com/facts/file/{vid_id}")
+        file_info = facts.get("file") or {}
+        for row in (file_info.get("data") or []):
+            if (isinstance(row, dict) and row.get("cd_column") == "sf_name"
+                    and row.get("cd_value")):
+                base["title"] = str(row["cd_value"]).strip() or base["title"]
+                break
+    except Exception as e:
+        print(f"Beeg metadata note: {e}", file=sys.stderr)
+
+    try:
+        play_req = urllib.request.Request(
+            f"https://store.externulls.com/video/play_url/{vid_id}",
+            headers={"User-Agent": USER_AGENT, "Accept": "*/*",
+                     "Referer": "https://beeg.com/"})
+        with urllib.request.urlopen(play_req, timeout=8) as resp:
+            rel = resp.read().decode("utf-8", "replace").strip()
+        if rel:
+            m3u8_url = rel if rel.startswith("http") else "https://video.beeg.com/" + rel.lstrip("/")
+            return {**base, "url": m3u8_url, "is_m3u8": True,
+                    "headers": {"Referer": "https://beeg.com/"}}
+    except Exception as e:
+        print(f"Beeg play_url note: {e}", file=sys.stderr)
+
+    # Older API responses carried hls_resources inline; keep that path alive.
+    if isinstance(facts, dict):
+        file_info = facts.get("file") or {}
+        resources = file_info.get("hls_resources")
+        if not resources:
+            for fact in (facts.get("fc_facts") or []):
+                if isinstance(fact, dict) and fact.get("hls_resources"):
+                    resources = fact["hls_resources"]
+                    break
+        if isinstance(resources, dict):
+            for _, uri in resources.items():
+                if uri:
+                    m3u8_url = "https://video.beeg.com/" + str(uri).lstrip("/")
+                    return {**base, "url": m3u8_url, "is_m3u8": True,
+                            "headers": {"Referer": "https://beeg.com/"}}
+
+    return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False,
+            "title": base["title"], "platform": "Beeg", "id": vid_id}
+
+def resolve_japaneseporn(url, fmt="video"):
+    update_status("resolving", title="Resolving Japaneseporn media...")
+    m = re.search(r'japaneseporn\.xxx/(?:u|video)/(\d+)', url)
+    vid_id = m.group(1) if m else hashlib.md5(url.encode()).hexdigest()[:8]
+    base = {"title": f"Japaneseporn_{vid_id}", "id": vid_id,
+            "platform": "Japaneseporn", "ext": "mp4", "kind": "video"}
+    cj = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+    base_hdrs = {
+        "User-Agent": USER_AGENT,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+
+    def _fetch(page_url, referer=None):
+        hdrs = dict(base_hdrs)
+        if referer:
+            hdrs["Referer"] = referer
+        req = urllib.request.Request(page_url, headers=hdrs)
+        with opener.open(req, timeout=8) as resp:
+            return resp.geturl(), resp.read(700000).decode("utf-8", "ignore")
+
+    try:
+        final_url, page = _fetch(url)
+        if len(page) < 8000 and re.search(r'name=["\']wr["\']', page):
+            sep = "&" if "?" in url else "?"
+            final_url, page = _fetch(url + sep + "wr=noref", referer=url)
+    except Exception as e:
+        print(f"Japaneseporn page note: {e}", file=sys.stderr)
+        return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False,
+                "title": base["title"], "platform": "Japaneseporn", "id": vid_id}
+
+    raw_title = _meta_content(page, "og:title") or ""
+    if not raw_title:
+        mt = re.search(r'<title[^>]*>(.*?)</title>', page, re.I | re.S)
+        raw_title = mt.group(1) if mt else ""
+    if raw_title:
+        base["title"] = re.sub(r'\s+', ' ', pyhtml.unescape(raw_title)).strip() or base["title"]
+
+    video_url = ""
+    for key in ("video_url_hd", "video_url"):
+        mk = re.search(rf'{key}\s*:\s*["\']([^"\']+)["\']', page)
+        if not mk:
+            continue
+        val = pyhtml.unescape(mk.group(1).replace("\\/", "/"))
+        if val.startswith("http"):
+            video_url = val
+            break
+    if not video_url:
+        mm = re.search(r'https?://[^"\'\s<>]+/get_file/[^"\'\s<>]+\.mp4[^"\'\s<>]*', page)
+        if mm:
+            video_url = pyhtml.unescape(mm.group(0).replace("\\/", "/"))
+    if not video_url:
+        print("Japaneseporn page note: no video url found", file=sys.stderr)
+        return {"direct_ytdlp": True, "url": url, "fmt": fmt, "is_yt": False,
+                "title": base["title"], "platform": "Japaneseporn", "id": vid_id}
+
+    video_hdrs = {
+        "User-Agent": USER_AGENT,
+        "Referer": final_url,
+        "Accept": "video/webm,video/mp4,*/*;q=0.8",
+    }
+    cookie_hdr = "; ".join(f"{c.name}={c.value}" for c in cj)
+    if cookie_hdr:
+        video_hdrs["Cookie"] = cookie_hdr
+    return {**base, "url": video_url, "headers": video_hdrs}
+
 def resolve_bilibili(url, fmt="video"):
     """Hand Bilibili to the native yt-dlp extractor.
 
@@ -4503,6 +4738,12 @@ def main():
             info = resolve_threads(url, fmt)
         elif _host_in(host, ("streamable.com",)):
             info = resolve_streamable(url, fmt)
+        elif _host_in(host, ("tube8.com",)):
+            info = resolve_tube8(url, fmt)
+        elif _host_in(host, ("beeg.com",)):
+            info = resolve_beeg(url, fmt)
+        elif _host_in(host, ("japaneseporn.xxx",)):
+            info = resolve_japaneseporn(url, fmt)
         elif _host_in(host, ("bilibili.com", "b23.tv")):
             info = resolve_bilibili(url, fmt)
         elif _host_in(host, ("bsky.app",)):

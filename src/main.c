@@ -2097,7 +2097,7 @@ static void cmd_toggle_vault(const char *val) {
 
         const char *conf_path = "/data/adb/hyperdl/vault_domains.conf";
         {
-            static const char b64_domains[] = "cG9ybmh1Yi5jb20KeG54eC5jb20KeHZpZGVvcy5jb20KcmVkdHViZS5jb20KeGhhbXN0ZXIuY29tCmVwb3JuZXIuY29tCnlvdXBvcm4uY29tCnZqYXYuY29tCmphcGFuaGR2LmNvbQpqYXBhbmVzZXBvcm4ueHh4Cnhoc29jaWFsLmNvbQpiZHNtc3RyZWFrLmNvbQpiZWVnLmNvbQpzcGFua2JhbmcuY29tCnR1YmU4LmNvbQp5b3VqaXp6LmNvbQo0dHViZS5jb20KbnV2aWQuY29tCnN1bnBvcm5vLmNvbQp0bmFmbGl4LmNvbQo=";
+            static const char b64_domains[] = "cG9ybmh1Yi5jb20KeG54eC5jb20KeHZpZGVvcy5jb20KcmVkdHViZS5jb20KeGhhbXN0ZXIuY29tCmVwb3JuZXIuY29tCnlvdXBvcm4uY29tCnZqYXYuY29tCmphcGFuaGR2LmNvbQpqYXBhbmVzZXBvcm4ueHh4Cnhoc29jaWFsLmNvbQpiZHNtc3RyZWFrLmNvbQpiZWVnLmNvbQpzcGFua2JhbmcuY29tCnR1YmU4LmNvbQp5b3VqaXp6LmNvbQo0dHViZS5jb20KbnV2aWQuY29tCnN1bnBvcm5vLmNvbQp0bmFmbGl4LmNvbQpudXZpZC5jbHViCg==";
             size_t out_len = 0;
             unsigned char *dec = base64_decode(b64_domains, strlen(b64_domains), &out_len);
             if (dec) {
