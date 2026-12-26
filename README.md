@@ -52,7 +52,8 @@
 - **Smart resume** — interrupted downloads continue where they stopped; stale resume state that triggers HTTP 416 is detected and restarted from scratch automatically.
 - **Cookie-aware extraction** — optional Netscape cookies unlock age-gated and login-walled media, with clear errors that tell expired sessions apart from missing ones.
 - **Clipboard watcher** — optional background daemon grabs supported links the moment they are copied.
-- **Private vault** — matching links land in a hidden, gallery-excluded folder.
+- **Batch pasted queue** — paste several supported links at once; the first opens for download and the rest line up automatically.
+- **Private vault** — toggle in Automation & Settings; matching links land in a hidden, gallery-excluded folder.
 - **Polished notifications** — download progress keeps a tidy two-line body with per-state icons, the saved file size, and a preview action.
 - **Fast connect** — a shared yt-dlp cache, cross-process DNS/DoH caching, and link prewarming shorten the wait before the first byte.
 
@@ -103,7 +104,7 @@ This rebuilds the native bridge, rebundles the extractor and WebUI, syncs the ru
 
 | WebUI Tab | What it does |
 | :--- | :--- |
-| **Downloader** | Paste links, pick formats, queue links, track progress, manage the download list, and reach **Automation & Settings** (notifications, auto-download, destination folder) |
+| **Downloader** | Paste links, pick formats, queue links, track progress, manage the download list, and reach **Automation & Settings** (notifications, auto-download, destination folder, Private Vault) |
 | **Cookies** | View and manage the optional cookie session used for gated media |
 | **Console** | Run commands and inspect live output on-device |
 | **Vault** | Appears when the private vault is enabled; manage the watched domain list |
@@ -126,6 +127,8 @@ The mode buttons and a **Preview** action (send a sample notification) live in t
 ### Queue
 
 The **Queue** button next to Download lines a link up instead of starting it. Queued links download one by one on their own, in order. Remove or clear entries any time before they start.
+
+Pasting several links at once fills the first into the input and queues the rest automatically, so a list of links can be lined up in one step. Duplicate links for the same format are skipped.
 
 ### Failed downloads
 
@@ -184,7 +187,7 @@ The vault keeps selected downloads out of the gallery. When enabled, matching li
 Download/HyperDL/.vault/Stream/
 ```
 
-- Toggle: WebUI action backed by `/data/adb/hyperdl/vault.enabled`.
+- Toggle: the **Private Vault** switch in the Downloader tab's *Automation & Settings* section (or five taps on the version badge), backed by `/data/adb/hyperdl/vault.enabled`.
 - Domain list: `/data/adb/hyperdl/vault_domains.conf` (safe to extend with your own entries — updates only append missing lines, never overwrite yours).
 - Editor: the vault tab shows the watched list with a count. Saving validates every line and skips bad ones instead of breaking routing.
 

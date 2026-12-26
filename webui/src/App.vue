@@ -833,6 +833,29 @@
             </div>
             <Icons name="chevron-right" :size="16" style="color: var(--on-surface-variant);" />
           </div>
+
+          <div class="md3-list-row">
+            <div style="display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1;">
+              <div class="icon-badge secondary">
+                <Icons name="lock" :size="18" />
+              </div>
+              <div>
+                <div style="font-size: 13px; font-weight: 600; color: var(--on-surface); display: flex; align-items: center; gap: 6px;">
+                  <span>Private Vault</span>
+                  <span v-if="isVaultActive" class="badge-pill active" style="font-size: 9px;">Active</span>
+                </div>
+                <div style="font-size: 11px; color: var(--on-surface-variant);">
+                  {{ isVaultActive ? 'Vault tab unlocked — hidden downloads and watched domains' : 'Route matching links to a hidden, gallery-excluded folder' }}
+                </div>
+              </div>
+            </div>
+            <label class="md3-switch">
+              <input type="checkbox" :checked="isVaultActive" @change="toggleVaultFromSwitch($event)" />
+              <span class="md3-switch-track">
+                <span class="md3-switch-thumb"></span>
+              </span>
+            </label>
+          </div>
         </div>
 
         <div class="storage-card soft-fade-in" v-if="storageStats.free_size || storageStats.media_count > 0">
@@ -1211,7 +1234,7 @@
               </div>
               <div>
                 <div style="font-size: 13px; font-weight: 600; color: var(--on-surface);">Private Vault ({{ vaultList.length }})</div>
-                <div style="font-size: 11px; color: var(--on-surface-variant);">Protected with .nomedia · Hidden from gallery</div>
+                <div style="font-size: 11px; color: var(--on-surface-variant);">Hidden from gallery · {{ vaultTotalBytes > 0 ? formatFileSize(vaultTotalBytes) : '0 B' }} · not encryption</div>
               </div>
             </div>
             <div style="display: flex; gap: 6px; align-items: center;">
@@ -1274,7 +1297,7 @@
           <Icons name="lock" :size="28" style="color: var(--on-surface-variant); margin-bottom: 8px;" />
           <div style="font-size: 12px; font-weight: 600; color: var(--on-surface);">Vault is empty</div>
           <div style="font-size: 11px; color: var(--on-surface-variant); margin-top: 4px;">
-            Downloads from stream links will be stored here securely
+            Matched links land here, hidden from gallery apps.
           </div>
         </div>
 
@@ -1501,6 +1524,7 @@ import {
   needsResolutionPicker,
   shellEscape,
   extractUrl,
+  extractUrls,
   STANDARD_RESOLUTIONS,
 } from '@/helpers/format.js'
 import Icons from '@/components/Icons.vue'
@@ -2008,6 +2032,7 @@ const historyList = ref([])
 const isVaultActive = ref(false)
 const isVaultBlurred = ref(true)
 const vaultList = ref([])
+const vaultTotalBytes = computed(() => vaultList.value.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0))
 
 const availableTabs = computed(() => {
   return isVaultActive.value
@@ -2069,6 +2094,40 @@ function handleViewportResize() {
 let versionClickCount = 0
 let versionClickTimer = null
 
+async function setVaultEnabled(enabled, opts = {}) {
+  try {
+    const res = await runBridge('toggle_vault', enabled ? '1' : '0')
+    const data = JSON.parse(res)
+    const active = !!data.vault_enabled
+    isVaultActive.value = active
+    if (active) {
+      showToast('Vault enabled', 'success')
+      if (opts.goVault) {
+        activeTab.value = 'vault'
+        await fetchVaultHistory()
+      }
+      loadVaultDomains()
+    } else {
+      showToast('Vault disabled', 'info')
+      if (activeTab.value === 'vault') {
+        switchTab('download', false)
+      }
+    }
+    return active
+  } catch (e) {
+    showToast('Vault toggle failed', 'error')
+    return null
+  }
+}
+
+async function toggleVaultFromSwitch(event) {
+  const want = !!event.target.checked
+  const active = await setVaultEnabled(want)
+  if (active === null || active !== want) {
+    event.target.checked = !want
+  }
+}
+
 async function onVersionClick() {
   versionClickCount++
   if (versionClickTimer) clearTimeout(versionClickTimer)
@@ -2078,24 +2137,7 @@ async function onVersionClick() {
 
   if (versionClickCount >= 5) {
     versionClickCount = 0
-    try {
-      const res = await runBridge('toggle_vault')
-      const data = JSON.parse(res)
-      isVaultActive.value = !!data.vault_enabled
-      if (isVaultActive.value) {
-        showToast('Vault Mode: Active', 'success')
-        activeTab.value = 'vault'
-        await fetchVaultHistory()
-        loadVaultDomains()
-      } else {
-        showToast('Vault Mode: Deactivated', 'info')
-        if (activeTab.value === 'vault') {
-          activeTab.value = 'download'
-        }
-      }
-    } catch (e) {
-      showToast('Toggle failed', 'error')
-    }
+    await setVaultEnabled(!isVaultActive.value, { goVault: true })
   }
 }
 
@@ -2210,7 +2252,36 @@ const taskStatusTitle = computed(() => {
   }
 })
 
-function onPasteInput() {
+function applyPastedLinks(urls) {
+  if (!Array.isArray(urls) || urls.length === 0) return
+  const first = urls[0]
+  url.value = first
+  prefetchProbe(first)
+  let added = 0
+  for (const u of urls.slice(1)) {
+    if (queue.value.length >= 50) break
+    if (queue.value.some(i => i.url === u && i.fmt === selectedFormat.value)) continue
+    queue.value.push({ url: u, fmt: selectedFormat.value, time: Date.now() })
+    added++
+  }
+  persistQueue()
+  if (added > 0) {
+    showToast(`First link ready — ${added} more queued`, 'success')
+  } else if (urls.length > 1) {
+    showToast('Extra links already in queue', 'info')
+  }
+}
+
+function onPasteInput(e) {
+  const text = (e && e.clipboardData && typeof e.clipboardData.getData === 'function')
+    ? (e.clipboardData.getData('text') || '')
+    : ''
+  const urls = extractUrls(text)
+  if (urls.length > 1) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault()
+    applyPastedLinks(urls)
+    return
+  }
   setTimeout(() => {
     if (url.value) {
       url.value = extractUrl(url.value)
@@ -2319,6 +2390,11 @@ async function pasteClipboard() {
   }
 
   if (text && text.trim()) {
+    const urls = extractUrls(text)
+    if (urls.length > 1) {
+      applyPastedLinks(urls)
+      return
+    }
     url.value = extractUrl(text)
     showToast('Link pasted', 'success')
     prefetchProbe(url.value)

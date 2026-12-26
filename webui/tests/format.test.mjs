@@ -17,7 +17,8 @@ import {
   isImageExt,
   isAudioExt,
   getExtIcon,
-  platformOfFolder
+  platformOfFolder,
+  extractUrls
 } from '../src/helpers/format.js'
 
 test('cleanDisplayName strips real extractor id suffixes', () => {
@@ -160,4 +161,21 @@ test('platformOfFolder maps nested folders to the platform name', () => {
   assert.equal(platformOfFolder(''), 'Root')
   assert.equal(platformOfFolder(null), 'Root')
   assert.equal(platformOfFolder('  Streamable  '), 'Streamable')
+})
+
+test('extractUrls dedupes and cleans pasted link lists', () => {
+  const text = [
+    'https://x.com/u/status/1?s=20&t=abc',
+    'https://youtube.com/watch?v=abc&si=x&feature=share',
+    'https://x.com/u/status/1?s=20&t=abc',
+    'https://instagram.com/reel/a/?igsh=x,',
+    'not a link'
+  ].join('\n')
+  assert.deepEqual(extractUrls(text), [
+    'https://x.com/u/status/1',
+    'https://youtube.com/watch?v=abc',
+    'https://instagram.com/reel/a/'
+  ])
+  assert.deepEqual(extractUrls(''), [])
+  assert.deepEqual(extractUrls('no urls here'), [])
 })

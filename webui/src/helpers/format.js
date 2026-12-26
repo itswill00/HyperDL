@@ -232,3 +232,16 @@ export function extractUrl(text) {
     return raw
   }
 }
+
+export function extractUrls(text) {
+  if (!text) return []
+  const matches = String(text).match(/https?:\/\/[^\s<>"']+/gi) || []
+  const out = []
+  for (const raw of matches) {
+    const clean = extractUrl(raw)
+    if (clean && /^https?:\/\//i.test(clean) && !out.includes(clean)) {
+      out.push(clean)
+    }
+  }
+  return out
+}
